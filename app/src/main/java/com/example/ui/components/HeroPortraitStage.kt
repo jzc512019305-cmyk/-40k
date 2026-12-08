@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -53,29 +54,28 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.game.model.Faction
 import com.example.game.model.HeroInstance
 import com.example.game.model.HeroRarity
 import com.example.game.model.HeroTemplate
-import com.example.game.model.VectorPortraitStyle
+import com.example.game.model.PixelBodyTemplate
+import com.example.game.model.PixelWeaponType
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.CrimsonBright
-import com.example.ui.theme.CrimsonDark
 import com.example.ui.theme.CrtGreen
 import com.example.ui.theme.FlameOrange
-import com.example.ui.theme.FrostCyan
 import com.example.ui.theme.ObsidianHull
 import com.example.ui.theme.Parchment
 import com.example.ui.theme.ParchmentDark
 import com.example.ui.theme.SteelPlate
-import com.example.ui.theme.WaxCrimson
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Large 55%-60% height Hero Portrait Stage with animated gothic aura, faction crest,
- * star pips, floating parchment quote, and zero-permission Android Photo Picker import.
+ * Large 55%-60% height Hero Portrait Stage supporting all 30 five-tier heroes:
+ * Custom local Photo Picker URI > Generated Painterly Drawable > Multi-layered Procedural Gothic Vector Portrait.
  */
 @Composable
 fun HeroPortraitStage(
@@ -88,9 +88,7 @@ fun HeroPortraitStage(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
-        if (uri != null) {
-            onCustomPortraitPicked?.invoke(uri.toString())
-        }
+        if (uri != null) onCustomPortraitPicked?.invoke(uri.toString())
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "portrait_aura")
@@ -98,7 +96,7 @@ fun HeroPortraitStage(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(22000, easing = LinearEasing),
+            animation = tween(20000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "halo_rotation"
@@ -113,19 +111,14 @@ fun HeroPortraitStage(
         label = "ember_phase"
     )
 
-    val auraColor = when (template.rarity) {
-        HeroRarity.UR -> CrimsonBright
-        HeroRarity.SSR -> BrassGold
-        HeroRarity.SR -> template.faction.badgeColor
-    }
+    val auraColor = template.rarity.color
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .background(ObsidianHull)
-            .border(BorderStroke(1.5.dp, auraColor.copy(alpha = 0.7f)))
+            .border(BorderStroke(1.5.dp, auraColor.copy(alpha = 0.78f)))
     ) {
-        // Layer 1: Portrait Artwork (Custom URI > Generated Painterly Drawable > Multi-layer Gothic Vector)
         when {
             !instance.customPortraitUri.isNullOrBlank() -> {
                 AsyncImage(
@@ -145,39 +138,34 @@ fun HeroPortraitStage(
                 )
             }
             else -> {
-                GothicVectorHeroPortrait(
-                    style = template.vectorPortraitStyle ?: VectorPortraitStyle.VERA_SISTER,
+                ProceduralGothicHeroPortrait(
+                    template = template,
                     haloAngle = haloAngle,
                     modifier = Modifier.fillMaxSize()
                 )
             }
         }
 
-        // Layer 2: Dynamic Gothic Rotating Halo & Floating Embers + Vignette
+        // Dynamic Gothic Halo + Rising Embers + Vignette
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Subtle rotating imperial astrolabe arc in upper corner
             rotate(degrees = haloAngle, pivot = Offset(size.width * 0.5f, size.height * 0.34f)) {
                 drawCircle(
-                    color = auraColor.copy(alpha = 0.18f),
+                    color = auraColor.copy(alpha = 0.22f),
                     radius = size.minDimension * 0.44f,
                     center = Offset(size.width * 0.5f, size.height * 0.34f),
                     style = Stroke(width = 2.5f)
                 )
             }
-            // Rising embers / void sparks
             for (i in 0 until 14) {
-                val seed = i * 0.173f
-                val progress = (emberPhase + seed) % 1f
+                val progress = (emberPhase + i * 0.173f) % 1f
                 val x = size.width * ((0.12f + i * 0.065f) % 0.92f) + sin(progress * 6.28f + i) * 14f
                 val y = size.height * (1f - progress)
-                val alpha = (1f - progress) * 0.65f
                 drawCircle(
-                    color = auraColor.copy(alpha = alpha),
+                    color = auraColor.copy(alpha = (1f - progress) * 0.65f),
                     radius = if (i % 3 == 0) 4.5f else 2.5f,
                     center = Offset(x, y)
                 )
             }
-            // Bottom dramatic vignette for legible HUD overlays
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
@@ -190,7 +178,7 @@ fun HeroPortraitStage(
             )
         }
 
-        // Layer 3: Top-left Faction Emblem + Rarity Tag
+        // Top-left Rarity + Faction + Role Badges
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -205,7 +193,7 @@ fun HeroPortraitStage(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(ObsidianHull.copy(alpha = 0.8f))
+                        .background(ObsidianHull.copy(alpha = 0.82f))
                         .border(1.dp, template.faction.badgeColor, RoundedCornerShape(4.dp))
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
@@ -231,7 +219,7 @@ fun HeroPortraitStage(
             }
         }
 
-        // Layer 4: Top-right "Import Local Portrait Image" Test Button (Photo Picker)
+        // Top-right Photo Picker Import Local Portrait Button
         if (showImportButton && onCustomPortraitPicked != null) {
             Row(
                 modifier = Modifier
@@ -289,7 +277,7 @@ fun HeroPortraitStage(
             }
         }
 
-        // Layer 5: Bottom Floating Quote Bubble + Hero Name + Star Tier Pips
+        // Bottom Dialogue Quote + Name + Stars
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -315,7 +303,7 @@ fun HeroPortraitStage(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = template.name,
                         style = MaterialTheme.typography.headlineMedium,
@@ -329,7 +317,7 @@ fun HeroPortraitStage(
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = if (instance.owned) "${instance.star}★ / 10★" else "未招募",
+                        text = if (instance.owned) "${instance.star}★ / 10★" else "未招募 (${template.rarity.initialStar}★起步)",
                         style = MaterialTheme.typography.labelLarge,
                         color = BrassBright
                     )
@@ -341,234 +329,171 @@ fun HeroPortraitStage(
 }
 
 /**
- * Multi-layered dark gothic vector illustration rendered via Compose Canvas
- * for heroes without raster drawables (圣焰修女·薇拉 & 齿轮贤者·欧米茄).
+ * Multi-layered procedural dark gothic vector portrait tailored to any of the 30 heroes
+ * based on faction architecture, rarity halo, armored/hooded silhouette, wings, and weapon type.
  */
 @Composable
-fun GothicVectorHeroPortrait(
-    style: VectorPortraitStyle,
+fun ProceduralGothicHeroPortrait(
+    template: HeroTemplate,
     haloAngle: Float,
     modifier: Modifier = Modifier
 ) {
+    val primary = Color(AndroidColor.parseColor(template.pixelConfig.primaryHex))
+    val secondary = Color(AndroidColor.parseColor(template.pixelConfig.secondaryHex))
+    val trim = Color(AndroidColor.parseColor(template.pixelConfig.trimHex))
+    val glow = Color(AndroidColor.parseColor(template.pixelConfig.glowHex))
+    val weaponCol = Color(AndroidColor.parseColor(template.pixelConfig.weaponHex))
+    val isArmored = template.pixelConfig.body == PixelBodyTemplate.ARMORED
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val cx = w * 0.5f
 
-        when (style) {
-            VectorPortraitStyle.VERA_SISTER -> {
-                // Cathedral stained-glass backdrop
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF4A1019), Color(0xFF1A0D12), ObsidianHull),
-                        center = Offset(cx, h * 0.32f),
-                        radius = w * 0.85f
-                    )
-                )
-                // Gothic pointed arch window
-                val archPath = Path().apply {
-                    moveTo(w * 0.16f, h * 0.95f)
-                    lineTo(w * 0.16f, h * 0.36f)
-                    quadraticTo(w * 0.16f, h * 0.10f, cx, h * 0.04f)
-                    quadraticTo(w * 0.84f, h * 0.10f, w * 0.84f, h * 0.36f)
-                    lineTo(w * 0.84f, h * 0.95f)
-                    close()
-                }
-                drawPath(archPath, color = Color(0xFF281016))
-                drawPath(archPath, color = BrassDim.copy(alpha = 0.65f), style = Stroke(width = 3f))
+        // 1. Faction-keyed cathedral / forge / starfield backdrop
+        val bgCenterColor = when (template.faction) {
+            Faction.COG_CONCLAVE -> Color(0xFF0E2B1C)
+            Faction.FLAME_OATH -> Color(0xFF4A1019)
+            Faction.ASTAR_GUARD -> Color(0xFF14243D)
+            Faction.ROGUE_TRADERS -> Color(0xFF332312)
+            Faction.IMPERIAL_GUARD -> Color(0xFF1D2420)
+        }
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(bgCenterColor, secondary.copy(alpha = 0.7f), ObsidianHull),
+                center = Offset(cx, h * 0.34f),
+                radius = w * 0.9f
+            )
+        )
 
-                // Rotating sunburst radiant saint halo
-                val haloCenter = Offset(cx, h * 0.30f)
-                rotate(haloAngle * 0.4f, pivot = haloCenter) {
-                    for (i in 0 until 16) {
-                        val rad = Math.toRadians(i * 22.5)
-                        val rInner = w * 0.14f
-                        val rOuter = if (i % 2 == 0) w * 0.33f else w * 0.24f
-                        drawLine(
-                            color = BrassGold.copy(alpha = if (i % 2 == 0) 0.85f else 0.45f),
-                            start = Offset(
-                                haloCenter.x + (cos(rad) * rInner).toFloat(),
-                                haloCenter.y + (sin(rad) * rInner).toFloat()
-                            ),
-                            end = Offset(
-                                haloCenter.x + (cos(rad) * rOuter).toFloat(),
-                                haloCenter.y + (sin(rad) * rOuter).toFloat()
-                            ),
-                            strokeWidth = if (i % 2 == 0) 5f else 2.5f
-                        )
-                    }
-                    drawCircle(BrassBright, radius = w * 0.19f, center = haloCenter, style = Stroke(4f))
-                }
+        // Gothic pointed cathedral window arch
+        val archPath = Path().apply {
+            moveTo(w * 0.14f, h * 0.96f)
+            lineTo(w * 0.14f, h * 0.36f)
+            quadraticTo(w * 0.14f, h * 0.08f, cx, h * 0.03f)
+            quadraticTo(w * 0.86f, h * 0.08f, w * 0.86f, h * 0.36f)
+            lineTo(w * 0.86f, h * 0.96f)
+            close()
+        }
+        drawPath(archPath, color = ObsidianHull.copy(alpha = 0.42f))
+        drawPath(archPath, color = trim.copy(alpha = 0.48f), style = Stroke(width = 3f))
 
-                // Flowing Crimson Mantle & Armored Corset Silhouette
-                val cloak = Path().apply {
-                    moveTo(cx - w * 0.36f, h * 0.96f)
-                    lineTo(cx - w * 0.24f, h * 0.46f)
-                    lineTo(cx + w * 0.24f, h * 0.46f)
-                    lineTo(cx + w * 0.38f, h * 0.96f)
-                    close()
-                }
-                drawPath(
-                    cloak,
-                    brush = Brush.verticalGradient(listOf(WaxCrimson, CrimsonDark, Color(0xFF1A070A)))
-                )
-                // Ornate gilded pauldrons
-                drawOval(
-                    color = Color(0xFF252833),
-                    topLeft = Offset(cx - w * 0.28f, h * 0.43f),
-                    size = Size(w * 0.18f, h * 0.13f)
-                )
-                drawOval(
-                    color = BrassGold,
-                    topLeft = Offset(cx - w * 0.28f, h * 0.43f),
-                    size = Size(w * 0.18f, h * 0.13f),
-                    style = Stroke(3.5f)
-                )
-                drawOval(
-                    color = Color(0xFF252833),
-                    topLeft = Offset(cx + w * 0.10f, h * 0.43f),
-                    size = Size(w * 0.18f, h * 0.13f)
-                )
-                drawOval(
-                    color = BrassGold,
-                    topLeft = Offset(cx + w * 0.10f, h * 0.43f),
-                    size = Size(w * 0.18f, h * 0.13f),
-                    style = Stroke(3.5f)
-                )
-
-                // Dark obsidian battle-nun cuirass with golden fleur emblem
-                val torso = Path().apply {
-                    moveTo(cx - w * 0.16f, h * 0.46f)
-                    lineTo(cx + w * 0.16f, h * 0.46f)
-                    lineTo(cx + w * 0.12f, h * 0.85f)
-                    lineTo(cx - w * 0.12f, h * 0.85f)
-                    close()
-                }
-                drawPath(torso, color = SteelPlate)
-                drawPath(torso, color = BrassGold, style = Stroke(3f))
-
-                // Hooded Veiled Head + Luminous Eyes
-                val hood = Path().apply {
-                    moveTo(cx - w * 0.14f, h * 0.45f)
-                    quadraticTo(cx - w * 0.16f, h * 0.20f, cx, h * 0.16f)
-                    quadraticTo(cx + w * 0.16f, h * 0.20f, cx + w * 0.14f, h * 0.45f)
-                    close()
-                }
-                drawPath(hood, color = Color(0xFF191116))
-                drawPath(hood, color = BrassGold, style = Stroke(3f))
-                drawCircle(color = Color(0xFFDEC3AE), radius = w * 0.08f, center = Offset(cx, h * 0.31f))
-                // Silver bob bangs
-                drawArc(
-                    color = Color(0xFFE6ECF5),
-                    startAngle = 190f,
-                    sweepAngle = 160f,
-                    useCenter = true,
-                    topLeft = Offset(cx - w * 0.085f, h * 0.22f),
-                    size = Size(w * 0.17f, h * 0.14f)
-                )
-                // Glowing golden eyes
-                drawCircle(BrassBright, radius = 4f, center = Offset(cx - w * 0.03f, h * 0.32f))
-                drawCircle(BrassBright, radius = 4f, center = Offset(cx + w * 0.03f, h * 0.32f))
-
-                // Sacred Flamer Staff on right side
-                val staffX = cx + w * 0.27f
+        // 2. Rotating Faction Emblem Halo (Cogwheel / Sunburst / Aquila Astrolabe)
+        val haloCenter = Offset(cx, h * 0.31f)
+        rotate(haloAngle * 0.45f, pivot = haloCenter) {
+            val rayCount = if (template.rarity == HeroRarity.RED || template.rarity == HeroRarity.GOLD) 16 else 12
+            for (i in 0 until rayCount) {
+                val rad = Math.toRadians(i * (360.0 / rayCount))
+                val rIn = w * 0.15f
+                val rOut = if (i % 2 == 0) w * 0.34f else w * 0.24f
                 drawLine(
-                    color = BrassGold,
-                    start = Offset(staffX, h * 0.16f),
-                    end = Offset(staffX - w * 0.04f, h * 0.94f),
-                    strokeWidth = 7f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color.White, FlameOrange, Color.Transparent),
-                        center = Offset(staffX, h * 0.16f),
-                        radius = w * 0.14f
-                    ),
-                    radius = w * 0.14f,
-                    center = Offset(staffX, h * 0.16f)
+                    color = trim.copy(alpha = if (i % 2 == 0) 0.78f else 0.35f),
+                    start = Offset(haloCenter.x + (cos(rad) * rIn).toFloat(), haloCenter.y + (sin(rad) * rIn).toFloat()),
+                    end = Offset(haloCenter.x + (cos(rad) * rOut).toFloat(), haloCenter.y + (sin(rad) * rOut).toFloat()),
+                    strokeWidth = if (template.faction == Faction.COG_CONCLAVE) 11f else 4.5f
                 )
             }
+            drawCircle(trim.copy(alpha = 0.85f), radius = w * 0.21f, center = haloCenter, style = Stroke(4f))
+        }
 
-            VectorPortraitStyle.OMEGA_SAGE -> {
-                // Dark cog-cathedral CRT green glow backdrop
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF0E2B1C), Color(0xFF0E1418), ObsidianHull),
-                        center = Offset(cx, h * 0.35f),
-                        radius = w * 0.85f
-                    )
-                )
-                // Giant rotating brass cogwheel behind Tech-Priest
-                val cogCenter = Offset(cx, h * 0.34f)
-                rotate(haloAngle * 0.6f, pivot = cogCenter) {
-                    drawCircle(BrassDim.copy(alpha = 0.55f), radius = w * 0.31f, center = cogCenter, style = Stroke(18f))
-                    for (i in 0 until 12) {
-                        val rad = Math.toRadians(i * 30.0)
-                        drawLine(
-                            color = BrassGold.copy(alpha = 0.7f),
-                            start = Offset(
-                                cogCenter.x + (cos(rad) * w * 0.28f).toFloat(),
-                                cogCenter.y + (sin(rad) * w * 0.28f).toFloat()
-                            ),
-                            end = Offset(
-                                cogCenter.x + (cos(rad) * w * 0.38f).toFloat(),
-                                cogCenter.y + (sin(rad) * w * 0.38f).toFloat()
-                            ),
-                            strokeWidth = 14f
-                        )
-                    }
-                }
-
-                // Articulated Mechadendrite Servo-Arms
-                drawLine(Color(0xFF4A5362), Offset(cx - w * 0.18f, h * 0.52f), Offset(cx - w * 0.34f, h * 0.26f), strokeWidth = 10f)
-                drawLine(BrassGold, Offset(cx - w * 0.34f, h * 0.26f), Offset(cx - w * 0.26f, h * 0.17f), strokeWidth = 7f)
-                drawCircle(CrtGreen, radius = 8f, center = Offset(cx - w * 0.26f, h * 0.17f))
-
-                drawLine(Color(0xFF4A5362), Offset(cx + w * 0.18f, h * 0.52f), Offset(cx + w * 0.35f, h * 0.28f), strokeWidth = 10f)
-                drawLine(BrassGold, Offset(cx + w * 0.35f, h * 0.28f), Offset(cx + w * 0.29f, h * 0.18f), strokeWidth = 7f)
-                drawCircle(FrostCyan, radius = 8f, center = Offset(cx + w * 0.29f, h * 0.18f))
-
-                // Heavy Crimson Tech-Robe & Cowl
-                val robe = Path().apply {
-                    moveTo(cx - w * 0.35f, h * 0.96f)
-                    lineTo(cx - w * 0.22f, h * 0.42f)
-                    lineTo(cx + w * 0.22f, h * 0.42f)
-                    lineTo(cx + w * 0.35f, h * 0.96f)
+        // 3. Angelic / Seraphic Wings for winged legends (Seraphina, Valdor, Cassius)
+        if (template.pixelConfig.hasWings) {
+            for (side in listOf(-1f, 1f)) {
+                val wing = Path().apply {
+                    moveTo(cx + side * w * 0.14f, h * 0.48f)
+                    quadraticTo(cx + side * w * 0.46f, h * 0.22f, cx + side * w * 0.44f, h * 0.56f)
+                    quadraticTo(cx + side * w * 0.34f, h * 0.76f, cx + side * w * 0.14f, h * 0.72f)
                     close()
                 }
-                drawPath(
-                    robe,
-                    brush = Brush.verticalGradient(listOf(Color(0xFF8C1D24), Color(0xFF4A0D12), Color(0xFF14080B)))
+                drawPath(wing, color = trim.copy(alpha = 0.85f))
+                drawPath(wing, color = glow, style = Stroke(3f))
+            }
+        }
+
+        // 4. Tech-Priest Servo-Arms for Cog Conclave
+        if (template.faction == Faction.COG_CONCLAVE) {
+            drawLine(Color(0xFF4A5362), Offset(cx - w * 0.18f, h * 0.54f), Offset(cx - w * 0.34f, h * 0.26f), strokeWidth = 10f)
+            drawLine(trim, Offset(cx - w * 0.34f, h * 0.26f), Offset(cx - w * 0.25f, h * 0.18f), strokeWidth = 7f)
+            drawCircle(glow, radius = 8f, center = Offset(cx - w * 0.25f, h * 0.18f))
+
+            drawLine(Color(0xFF4A5362), Offset(cx + w * 0.18f, h * 0.54f), Offset(cx + w * 0.35f, h * 0.28f), strokeWidth = 10f)
+            drawLine(trim, Offset(cx + w * 0.35f, h * 0.28f), Offset(cx + w * 0.28f, h * 0.18f), strokeWidth = 7f)
+            drawCircle(glow, radius = 8f, center = Offset(cx + w * 0.28f, h * 0.18f))
+        }
+
+        // 5. Cloak / Cape Silhouette
+        val cloak = Path().apply {
+            moveTo(cx - w * 0.37f, h * 0.96f)
+            lineTo(cx - w * 0.24f, h * 0.44f)
+            lineTo(cx + w * 0.24f, h * 0.44f)
+            lineTo(cx + w * 0.37f, h * 0.96f)
+            close()
+        }
+        drawPath(cloak, brush = Brush.verticalGradient(listOf(secondary, ObsidianHull)))
+        drawPath(cloak, color = trim.copy(alpha = 0.55f), style = Stroke(2.5f))
+
+        // 6. Shoulders / Pauldrons & Armored Torso
+        val pauldronW = if (isArmored) w * 0.22f else w * 0.15f
+        val pauldronH = if (isArmored) h * 0.17f else h * 0.11f
+        drawOval(primary, Offset(cx - w * 0.30f, h * 0.42f), Size(pauldronW, pauldronH))
+        drawOval(trim, Offset(cx - w * 0.30f, h * 0.42f), Size(pauldronW, pauldronH), style = Stroke(3.5f))
+        drawOval(primary, Offset(cx + w * 0.30f - pauldronW, h * 0.42f), Size(pauldronW, pauldronH))
+        drawOval(trim, Offset(cx + w * 0.30f - pauldronW, h * 0.42f), Size(pauldronW, pauldronH), style = Stroke(3.5f))
+
+        val torso = Path().apply {
+            moveTo(cx - w * 0.19f, h * 0.45f)
+            lineTo(cx + w * 0.19f, h * 0.45f)
+            lineTo(cx + w * 0.14f, h * 0.88f)
+            lineTo(cx - w * 0.14f, h * 0.88f)
+            close()
+        }
+        drawPath(torso, brush = Brush.verticalGradient(listOf(primary, SteelPlate)))
+        drawPath(torso, color = trim, style = Stroke(3f))
+        // Chest core sigil
+        drawCircle(SteelPlate, radius = w * 0.065f, center = Offset(cx, h * 0.60f))
+        drawCircle(trim, radius = w * 0.065f, center = Offset(cx, h * 0.60f), style = Stroke(3f))
+        drawCircle(glow, radius = w * 0.028f, center = Offset(cx, h * 0.60f))
+
+        // 7. Head / Hood / Helmet + Luminous Visor
+        val hoodOrHelm = Path().apply {
+            moveTo(cx - w * 0.14f, h * 0.44f)
+            quadraticTo(cx - w * 0.15f, h * 0.21f, cx, h * 0.17f)
+            quadraticTo(cx + w * 0.15f, h * 0.21f, cx + w * 0.14f, h * 0.44f)
+            close()
+        }
+        drawPath(hoodOrHelm, color = if (isArmored) primary else secondary)
+        drawPath(hoodOrHelm, color = trim, style = Stroke(3f))
+
+        if (template.faction == Faction.COG_CONCLAVE || isArmored) {
+            drawOval(ObsidianHull, Offset(cx - w * 0.09f, h * 0.25f), Size(w * 0.18f, h * 0.14f))
+            drawCircle(glow.copy(alpha = 0.35f), radius = 14f, center = Offset(cx - w * 0.036f, h * 0.32f))
+            drawCircle(glow, radius = 5.5f, center = Offset(cx - w * 0.036f, h * 0.32f))
+            drawCircle(glow.copy(alpha = 0.35f), radius = 14f, center = Offset(cx + w * 0.036f, h * 0.32f))
+            drawCircle(glow, radius = 5.5f, center = Offset(cx + w * 0.036f, h * 0.32f))
+        } else {
+            drawCircle(Color(0xFFDEC3AE), radius = w * 0.078f, center = Offset(cx, h * 0.31f))
+            drawCircle(glow, radius = 4f, center = Offset(cx - w * 0.03f, h * 0.32f))
+            drawCircle(glow, radius = 4f, center = Offset(cx + w * 0.03f, h * 0.32f))
+        }
+
+        // 8. Heroic Weapon Silhouette on Right Side
+        val wx = cx + w * 0.28f
+        when (template.pixelConfig.weapon) {
+            PixelWeaponType.STAFF, PixelWeaponType.SCYTHE -> {
+                drawLine(trim, Offset(wx, h * 0.16f), Offset(wx - w * 0.05f, h * 0.94f), strokeWidth = 7f)
+                drawCircle(
+                    brush = Brush.radialGradient(listOf(Color.White, glow, Color.Transparent), Offset(wx, h * 0.17f), w * 0.13f),
+                    radius = w * 0.13f,
+                    center = Offset(wx, h * 0.17f)
                 )
-                drawPath(robe, color = BrassGold, style = Stroke(3.5f))
-
-                // Deep Shadowed Tech-Hood
-                val cowl = Path().apply {
-                    moveTo(cx - w * 0.17f, h * 0.46f)
-                    lineTo(cx - w * 0.14f, h * 0.22f)
-                    lineTo(cx, h * 0.15f)
-                    lineTo(cx + w * 0.14f, h * 0.22f)
-                    lineTo(cx + w * 0.17f, h * 0.46f)
-                    close()
-                }
-                drawPath(cowl, color = Color(0xFF6B131B))
-                drawPath(cowl, color = BrassBright, style = Stroke(3f))
-
-                // Void Dark Face Cavity + Twin Glowing CRT Green Lenses
-                drawOval(
-                    color = ObsidianHull,
-                    topLeft = Offset(cx - w * 0.095f, h * 0.24f),
-                    size = Size(w * 0.19f, h * 0.17f)
-                )
-                drawCircle(CrtGreen.copy(alpha = 0.35f), radius = 16f, center = Offset(cx - w * 0.038f, h * 0.32f))
-                drawCircle(CrtGreen, radius = 6.5f, center = Offset(cx - w * 0.038f, h * 0.32f))
-                drawCircle(CrtGreen.copy(alpha = 0.35f), radius = 12f, center = Offset(cx + w * 0.042f, h * 0.32f))
-                drawCircle(CrtGreen, radius = 5f, center = Offset(cx + w * 0.042f, h * 0.32f))
-
-                // Chest Brass Cog Core
-                drawCircle(SteelPlate, radius = w * 0.09f, center = Offset(cx, h * 0.60f))
-                drawCircle(BrassGold, radius = w * 0.09f, center = Offset(cx, h * 0.60f), style = Stroke(4f))
-                drawCircle(CrtGreen, radius = w * 0.032f, center = Offset(cx, h * 0.60f))
+            }
+            PixelWeaponType.CHAINSWORD, PixelWeaponType.GREAT_AXE, PixelWeaponType.THUNDER_HAMMER -> {
+                drawLine(weaponCol, Offset(wx + w * 0.06f, h * 0.16f), Offset(wx - w * 0.10f, h * 0.72f), strokeWidth = 14f)
+                drawLine(glow, Offset(wx + w * 0.06f, h * 0.16f), Offset(wx - w * 0.10f, h * 0.72f), strokeWidth = 3f)
+            }
+            else -> {
+                drawLine(weaponCol, Offset(wx - w * 0.04f, h * 0.58f), Offset(wx + w * 0.16f, h * 0.32f), strokeWidth = 13f)
+                drawCircle(glow, radius = 9f, center = Offset(wx + w * 0.16f, h * 0.32f))
             }
         }
     }

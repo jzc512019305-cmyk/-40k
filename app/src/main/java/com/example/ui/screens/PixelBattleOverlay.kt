@@ -1,8 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -32,30 +40,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.game.data.HeroCatalog
+import com.example.game.data.PlanetsData
+import com.example.game.model.EnemyFaction
 import com.example.game.model.Faction
 import com.example.game.model.GameState
-import com.example.game.pixel.PixelSpriteEngine
-import com.example.game.pixel.PixelSpriteEngine.drawPixelSprite
+import com.example.game.model.HeroCombatArchetype
+import com.example.game.model.HeroRarity
+import com.example.game.model.HeroTemplate
+import com.example.game.model.PixelUnitConfig
+import com.example.game.pixel.PixelUnitRenderer.drawPixelUnit
 import com.example.game.viewmodel.ActiveFactionAura
 import com.example.ui.components.ClickableChip
 import com.example.ui.components.CrtTerminalBox
 import com.example.ui.components.GothicActionButton
+import com.example.ui.components.ProceduralGothicHeroPortrait
 import com.example.ui.components.WaxSealBadge
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.CrimsonBright
+import com.example.ui.theme.CrimsonDark
 import com.example.ui.theme.CrtGreen
 import com.example.ui.theme.FlameOrange
 import com.example.ui.theme.FrostCyan
@@ -66,6 +89,8 @@ import com.example.ui.theme.SteelPlate
 import com.example.ui.theme.VoidPurple
 import com.example.ui.theme.WaxCrimson
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
 
 private data class BattleUnit(
@@ -73,7 +98,11 @@ private data class BattleUnit(
     val name: String,
     val isAlly: Boolean,
     val heroId: String?,
-    val enemyKind: Int,
+    val enemyId: String?,
+    val enemyFaction: EnemyFaction?,
+    val isBoss: Boolean,
+    val pixelConfig: PixelUnitConfig,
+    val archetype: HeroCombatArchetype,
     val slotIndex: Int,
     var x: Float,
     var y: Float,
@@ -85,6 +114,7 @@ private data class BattleUnit(
     var energy: Float,
     var atkCooldown: Float,
     var hitFlashSec: Float = 0f,
+    var lungeSec: Float = 0f,
     var hookedMark: Boolean = false
 )
 
@@ -107,58 +137,83 @@ private data class BattleDamageNum(
     var life: Float = 0.85f
 )
 
+private data class UltimateCutInBanner(
+    val heroTemplate: HeroTemplate,
+    val customPortraitUri: String?,
+    val skillName: String,
+    var remainingSec: Float = 1.45f
+)
+
 @Composable
 fun PixelBattleOverlay(
     state: GameState,
     activeAuras: List<ActiveFactionAura>,
-    onFinish: (victory: Boolean) -> Unit,
+    onFinish: (victory: Boolean, killedEnemyIds: List<String>) -> Unit,
     onClose: () -> Unit
 ) {
     BackHandler { onClose() }
 
+    val planet = remember(state.selectedPlanetId) {
+        PlanetsData.byId[state.selectedPlanetId] ?: PlanetsData.allPlanets.first()
+    }
+    val stage = state.currentPlanetStage
+    val isBossStage = stage % 5 == 0
+
     var speedMult by remember { mutableIntStateOf(1) }
-    var battleStatus by remember { mutableStateOf("RUNNING") } // RUNNING, VICTORY, DEFEAT
-    var calloutBanner by remember { mutableStateOf("战团跃迁接敌 · 准备交火！") }
+    var battleStatus by remember { mutableStateOf("RUNNING") }
+    var calloutBanner by remember {
+        mutableStateOf(
+            if (isBossStage) "⚠ 警告：【${planet.name} 第${stage}关】高危大魔/首领BOSS降临！"
+            else "战团跃迁【${planet.name} 第${stage}关】 · 准备交火！"
+        )
+    }
     var elapsedBattleSec by remember { mutableFloatStateOf(0f) }
+    var screenShakeSec by remember { mutableFloatStateOf(0f) }
     var frameTick by remember { mutableLongStateOf(0L) }
+    var activeCutIn by remember { mutableStateOf<UltimateCutInBanner?>(null) }
 
     val units = remember { mutableStateListOf<BattleUnit>() }
     val vfxList = remember { mutableStateListOf<BattleVfxBeam>() }
     val dmgNums = remember { mutableStateListOf<BattleDamageNum>() }
+    val killedEnemyIds = remember { mutableStateListOf<String>() }
 
-    // Initialize 5v5 pixel combatants from current squad + stage difficulty
     LaunchedEffect(Unit) {
         units.clear()
         vfxList.clear()
         dmgNums.clear()
+        killedEnemyIds.clear()
 
-        val armorAuraBonus = activeAuras.find { it.faction == Faction.ASTAR_GUARD }?.let { if (it.tier >= 2) 0.45f else 0.22f } ?: 0f
-        val speedAuraBonus = activeAuras.find { it.faction == Faction.COG_CONCLAVE }?.let { if (it.tier >= 2) 0.35f else 0.18f } ?: 0f
-        val initEnergyBonus = activeAuras.find { it.faction == Faction.FLAME_OATH }?.let { if (it.tier >= 2) 65f else 35f } ?: 0f
+        val bestiary = HeroCatalog.computeBestiaryGlobalBonus(state)
+        val armorBonus = activeAuras.find { it.faction == Faction.ASTAR_GUARD }?.let { if (it.tier >= 2) 0.45f else 0.22f } ?: 0f
+        val speedBonus = activeAuras.find { it.faction == Faction.COG_CONCLAVE }?.let { if (it.tier >= 2) 0.35f else 0.18f } ?: 0f
+        val initEnergy = activeAuras.find { it.faction == Faction.FLAME_OATH }?.let { if (it.tier >= 2) 65f else 35f } ?: 0f
+        val hpBonus = (activeAuras.find { it.faction == Faction.IMPERIAL_GUARD }?.let { if (it.tier >= 2) 0.38f else 0.18f } ?: 0f) +
+            (bestiary.hpPct / 100.0).toFloat()
+        val critBonus = (activeAuras.find { it.faction == Faction.ROGUE_TRADERS }?.let { if (it.tier >= 2) 0.30f else 0.15f } ?: 0f) +
+            (bestiary.critPct / 100.0).toFloat()
+        val bestiaryAtkMult = 1f + (bestiary.atkPct / 100.0).toFloat()
 
-        // Left side allies: slots 0,1 front (x=0.33); slots 2,3,4 back (x=0.14)
-        val allyCoords = listOf(
-            0.34f to 0.36f,
-            0.34f to 0.64f,
-            0.15f to 0.26f,
-            0.15f to 0.50f,
-            0.15f to 0.74f
-        )
+        // Allies: slots 0,1 front; 2,3,4 back
+        val allyCoords = listOf(0.34f to 0.36f, 0.34f to 0.64f, 0.15f to 0.25f, 0.15f to 0.50f, 0.15f to 0.75f)
         state.squadSlots.forEachIndexed { idx, heroId ->
             if (heroId != null) {
                 val t = HeroCatalog.heroById[heroId] ?: return@forEachIndexed
                 val inst = state.heroes[heroId] ?: return@forEachIndexed
-                val powerFactor = 1f + (inst.star - 1) * 0.32f + inst.weaponLevel * 0.08f + inst.equippedOrangeGear * 0.15f
-                val maxHp = (t.baseHp * powerFactor).toInt()
-                val atk = (t.baseAtk * powerFactor).toInt()
-                val def = (t.baseDef * powerFactor * (1f + armorAuraBonus)).toInt()
+                val powerFactor = 1f + (inst.star - 1) * 0.32f + inst.weaponLevel * 0.08f + inst.equippedOrangeGear * 0.16f
+                val maxHp = (t.baseHp * powerFactor * (1f + hpBonus)).toInt()
+                val atk = (t.baseAtk * powerFactor * bestiaryAtkMult).toInt()
+                val def = (t.baseDef * powerFactor * (1f + armorBonus)).toInt()
                 units.add(
                     BattleUnit(
                         uid = "ally_$idx",
                         name = t.name,
                         isAlly = true,
                         heroId = heroId,
-                        enemyKind = -1,
+                        enemyId = null,
+                        enemyFaction = null,
+                        isBoss = false,
+                        pixelConfig = t.pixelConfig,
+                        archetype = t.combatArchetype,
                         slotIndex = idx,
                         x = allyCoords[idx].first,
                         y = allyCoords[idx].second,
@@ -166,53 +221,48 @@ fun PixelBattleOverlay(
                         hp = maxHp,
                         atk = atk,
                         def = def,
-                        speed = t.baseSpeed * (1f + speedAuraBonus),
-                        energy = initEnergyBonus,
-                        atkCooldown = 0.55f + idx * 0.12f
+                        speed = t.baseSpeed * (1f + speedBonus),
+                        energy = initEnergy,
+                        atkCooldown = 0.45f + idx * 0.10f
                     )
                 )
             }
         }
 
-        // Right side 5 enemies: Front 2 (x=0.66) + Back 3 (x=0.85)
-        val enemyCoords = listOf(
-            0.66f to 0.36f,
-            0.66f to 0.64f,
-            0.85f to 0.26f,
-            0.85f to 0.50f,
-            0.85f to 0.74f
-        )
-        val stageScale = 1f + (state.campaignStage - 1) * 0.30f
-        val enemyNames = listOf("绿皮铁爪暴徒", "绿皮废铁盾卫", "噬星毒刺蝗", "裂隙畸变先知", "裂隙狙击畸变体")
-        val enemyKinds = listOf(0, 0, 1, 2, 1)
-        for (i in 0 until 5) {
-            val isBackSquishy = i >= 2
-            val isBoss = i == 3
-            val hp = ((if (isBoss) 3400 else if (isBackSquishy) 1900 else 2800) * stageScale).toInt()
-            val atk = ((if (isBoss) 340 else if (isBackSquishy) 310 else 235) * stageScale).toInt()
-            val def = ((if (isBackSquishy) 80 else 150) * stageScale).toInt()
+        // Enemies from Planet Stage Wave Generator (30-enemy roster, Boss every 5th stage!)
+        val enemyWave = PlanetsData.generateWaveForStage(planet, stage)
+        val enemyCoords = listOf(0.66f to 0.36f, 0.66f to 0.64f, 0.85f to 0.25f, 0.85f to 0.50f, 0.85f to 0.75f)
+        val stageScale = (0.78f + (stage - 1) * 0.24f) * planet.difficultyMult
+        enemyWave.forEachIndexed { idx, e ->
+            val hp = (e.baseHp * stageScale).toInt()
+            val atk = (e.baseAtk * stageScale).toInt()
+            val def = (e.baseDef * stageScale).toInt()
             units.add(
                 BattleUnit(
-                    uid = "enemy_$i",
-                    name = enemyNames[i],
+                    uid = "enemy_$idx",
+                    name = e.name,
                     isAlly = false,
                     heroId = null,
-                    enemyKind = enemyKinds[i],
-                    slotIndex = i,
-                    x = enemyCoords[i].first,
-                    y = enemyCoords[i].second,
+                    enemyId = e.id,
+                    enemyFaction = e.faction,
+                    isBoss = e.tier.isBoss,
+                    pixelConfig = e.pixelConfig,
+                    archetype = HeroCombatArchetype.STANDARD_MELEE,
+                    slotIndex = idx,
+                    x = enemyCoords[idx].first,
+                    y = enemyCoords[idx].second,
                     maxHp = hp,
                     hp = hp,
                     atk = atk,
                     def = def,
-                    speed = if (isBackSquishy) 1.15f else 0.92f,
+                    speed = e.baseSpeed,
                     energy = 10f,
-                    atkCooldown = 0.8f + i * 0.15f
+                    atkCooldown = 0.72f + idx * 0.14f
                 )
             )
         }
 
-        // Run real-time combat simulation at 60 FPS
+        // 60 FPS Combat Simulation Loop
         var lastNs = 0L
         var goreHookFired = false
         var hookDragProgress = 0f
@@ -228,48 +278,40 @@ fun PixelBattleOverlay(
                 frameTick = nowNs
                 val dt = rawDt * speedMult
                 elapsedBattleSec += dt
+                if (screenShakeSec > 0f) screenShakeSec = (screenShakeSec - rawDt).coerceAtLeast(0f)
 
-                // --- Signature Mechanic: Gore's Opening Chain Hook Drag! ---
-                if (!goreHookFired && elapsedBattleSec >= 0.70f) {
+                activeCutIn?.let { banner ->
+                    banner.remainingSec -= rawDt
+                    if (banner.remainingSec <= 0f) activeCutIn = null
+                }
+
+                // Signature Mechanic: Gore's Physical Chain Hook Drag!
+                if (!goreHookFired && elapsedBattleSec >= 0.65f) {
                     val gore = units.find { it.isAlly && it.heroId == "gore" && it.hp > 0 }
-                    val squishyTarget = units.filter { !it.isAlly && it.hp > 0 && it.slotIndex >= 2 }.lastOrNull()
-                    if (gore != null && squishyTarget != null) {
+                    val squishy = units.filter { !it.isAlly && it.hp > 0 && it.slotIndex >= 2 }.lastOrNull()
+                    if (gore != null && squishy != null) {
                         goreHookFired = true
-                        hookedEnemy = squishyTarget
-                        hookStartX = squishyTarget.x
-                        hookStartY = squishyTarget.y
-                        squishyTarget.hookedMark = true
-                        calloutBanner = "⚡ 【链锯屠夫·戈尔】发射死亡锚钩！强拉敌方后排脆皮至前排集火！"
+                        hookedEnemy = squishy
+                        hookStartX = squishy.x
+                        hookStartY = squishy.y
+                        squishy.hookedMark = true
+                        screenShakeSec = 0.22f
+                        calloutBanner = "⚡ 【链锯屠夫·戈尔】发射实体铁链！强拉【${squishy.name}】至前排集火秒杀！"
                         vfxList.add(
-                            BattleVfxBeam(
-                                startX = gore.x,
-                                startY = gore.y,
-                                endX = squishyTarget.x,
-                                endY = squishyTarget.y,
-                                color = CrimsonBright,
-                                isChainHook = true,
-                                life = 0.75f
-                            )
+                            BattleVfxBeam(gore.x, gore.y, squishy.x, squishy.y, CrimsonBright, isChainHook = true, life = 0.85f)
                         )
                         dmgNums.add(
-                            BattleDamageNum(
-                                text = "铁链钩杀!",
-                                x = squishyTarget.x,
-                                y = squishyTarget.y - 0.08f,
-                                colorInt = android.graphics.Color.parseColor("#FF3B4D"),
-                                life = 1.2f
-                            )
+                            BattleDamageNum("铁链钩杀!", squishy.x, squishy.y - 0.08f, android.graphics.Color.parseColor("#FF3B4D"), 1.25f)
                         )
                     } else {
                         goreHookFired = true
                     }
                 }
 
-                // Smoothly drag hooked enemy right in front of Gore
                 hookedEnemy?.let { target ->
                     val gore = units.find { it.isAlly && it.heroId == "gore" }
                     if (gore != null && hookDragProgress < 1f) {
-                        hookDragProgress = (hookDragProgress + dt * 2.2f).coerceAtMost(1f)
+                        hookDragProgress = (hookDragProgress + dt * 2.4f).coerceAtMost(1f)
                         val destX = gore.x + 0.13f
                         val destY = gore.y
                         target.x = hookStartX + (destX - hookStartX) * hookDragProgress
@@ -277,72 +319,143 @@ fun PixelBattleOverlay(
                     }
                 }
 
-                // Update hit flashes & combat turns
                 val aliveAllies = units.filter { it.isAlly && it.hp > 0 }
                 val aliveEnemies = units.filter { !it.isAlly && it.hp > 0 }
 
                 if (aliveEnemies.isEmpty()) {
                     battleStatus = "VICTORY"
-                    calloutBanner = "远征大捷！敌阵全灭！"
+                    calloutBanner = "远征大捷！【${planet.name} 第${stage}关】敌阵全灭！"
                     return@withFrameNanos
                 }
                 if (aliveAllies.isEmpty()) {
                     battleStatus = "DEFEAT"
-                    calloutBanner = "战团力竭撤退 · 需强化英雄星级或站位！"
+                    calloutBanner = "战团力竭撤退 · 强化星级或更换星球阵营克制！"
                     return@withFrameNanos
                 }
 
                 units.forEach { u ->
                     if (u.hp <= 0) return@forEach
                     if (u.hitFlashSec > 0f) u.hitFlashSec = (u.hitFlashSec - dt).coerceAtLeast(0f)
+                    if (u.lungeSec > 0f) u.lungeSec = (u.lungeSec - dt).coerceAtLeast(0f)
+
                     u.atkCooldown -= dt * u.speed
                     if (u.atkCooldown <= 0f) {
-                        u.atkCooldown = 1.15f
-                        u.energy = (u.energy + 28f).coerceAtMost(100f)
+                        u.atkCooldown = 1.12f
+                        u.lungeSec = 0.20f
+                        u.energy = (u.energy + 30f).coerceAtMost(100f)
                         val isUlt = u.energy >= 100f
                         if (isUlt) u.energy = 0f
 
-                        if (u.isAlly && u.heroId == "vera" && isUlt) {
-                            // Vera AOE Heal Ultimate
-                            val healAmt = (u.atk * 2.1f).toInt()
-                            aliveAllies.forEach { ally ->
+                        // Trigger Dark Brass Diagonal Cut-in Banner for GOLD & RED Heroes!
+                        if (isUlt && u.isAlly && u.heroId != null) {
+                            val tpl = HeroCatalog.heroById[u.heroId]
+                            if (tpl != null && (tpl.rarity == HeroRarity.GOLD || tpl.rarity == HeroRarity.RED)) {
+                                activeCutIn = UltimateCutInBanner(
+                                    heroTemplate = tpl,
+                                    customPortraitUri = state.heroes[tpl.id]?.customPortraitUri,
+                                    skillName = tpl.skills.firstOrNull()?.name ?: "星穹裁决"
+                                )
+                                screenShakeSec = 0.30f
+                            }
+                        }
+
+                        // Support Healers
+                        if (u.isAlly && isUlt && (u.archetype == HeroCombatArchetype.HEAL_ALL || u.archetype == HeroCombatArchetype.HEAL_SINGLE)) {
+                            val healTargets = if (u.archetype == HeroCombatArchetype.HEAL_ALL) aliveAllies
+                            else listOfNotNull(aliveAllies.minByOrNull { it.hp.toFloat() / it.maxHp })
+                            val healAmt = (u.atk * 2.2f).toInt()
+                            healTargets.forEach { ally ->
                                 ally.hp = (ally.hp + healAmt).coerceAtMost(ally.maxHp)
                                 dmgNums.add(
-                                    BattleDamageNum(
-                                        text = "+$healAmt",
-                                        x = ally.x,
-                                        y = ally.y - 0.06f,
-                                        colorInt = android.graphics.Color.parseColor("#38FF7A")
-                                    )
+                                    BattleDamageNum("+$healAmt", ally.x, ally.y - 0.06f, android.graphics.Color.parseColor("#38FF7A"))
                                 )
                             }
-                            calloutBanner = "✦ 【圣焰修女·薇拉】施放圣焰祷言，全体回复 +$healAmt！"
-                        } else {
-                            // Target priority: allies focus hooked enemy first!
-                            val targets = if (u.isAlly) aliveEnemies else aliveAllies
-                            val target = if (u.isAlly) {
-                                targets.find { it.hookedMark } ?: targets.minByOrNull { abs(it.x - u.x) }
-                            } else {
-                                targets.minByOrNull { it.slotIndex }
-                            } ?: return@forEach
+                            calloutBanner = "✦ 【${u.name}】施放圣焰急救，回复 +$healAmt！"
+                            // Seraphina also deals holy fire AOE!
+                            if (u.heroId == "seraphina") {
+                                aliveEnemies.forEach { enemy ->
+                                    val fd = (u.atk * 1.8f).toInt()
+                                    enemy.hp = (enemy.hp - fd).coerceAtLeast(0)
+                                    enemy.hitFlashSec = 0.16f
+                                    if (enemy.hp == 0 && enemy.enemyId != null) killedEnemyIds.add(enemy.enemyId)
+                                    dmgNums.add(BattleDamageNum("圣火 -$fd", enemy.x, enemy.y - 0.05f, android.graphics.Color.parseColor("#FF7A2F")))
+                                }
+                            }
+                            return@forEach
+                        }
 
-                            val mult = (if (isUlt) 2.25f else 1.0f) * (if (target.hookedMark) 1.38f else 1.0f)
-                            val crit = Random.nextFloat() < (if (u.heroId == "lanbo" || u.heroId == "cassius") 0.35f else 0.18f)
-                            val rawDmg = ((u.atk * mult - target.def * 0.35f).coerceAtLeast(u.atk * 0.28f) * (if (crit) 1.55f else 1f)).toInt()
+                        // Offensive Combat Resolution
+                        val targets = if (u.isAlly) aliveEnemies else aliveAllies
+                        val primaryTarget = if (u.isAlly) {
+                            when (u.archetype) {
+                                HeroCombatArchetype.EXECUTION_ASSASSIN -> targets.minByOrNull { it.hp }
+                                HeroCombatArchetype.PERCENT_MELTA -> targets.maxByOrNull { it.maxHp }
+                                else -> targets.find { it.hookedMark } ?: targets.minByOrNull { abs(it.x - u.x) }
+                            }
+                        } else {
+                            targets.minByOrNull { it.slotIndex }
+                        } ?: return@forEach
+
+                        val isAoeUlt = isUlt && u.isAlly && u.archetype in listOf(
+                            HeroCombatArchetype.FROST_NUKE,
+                            HeroCombatArchetype.ORBITAL_BEAM,
+                            HeroCombatArchetype.BURN_AOE
+                        )
+                        val affected = if (isAoeUlt) targets.take(3) else listOf(primaryTarget)
+
+                        affected.forEach { target ->
+                            val isTrueDmg = u.heroId == "valdor"
+                            val meltaBonus = if (u.archetype == HeroCombatArchetype.PERCENT_MELTA) (target.maxHp * 0.11f) else 0f
+                            val mult = (if (isUlt) 2.35f else 1.0f) * (if (target.hookedMark) 1.38f else 1.0f)
+                            val crit = Random.nextFloat() < (0.18f + (if (u.isAlly) critBonus else 0.05f))
+                            val defenseMit = if (isTrueDmg) 0f else target.def * 0.34f
+                            val rawDmg = (((u.atk * mult - defenseMit).coerceAtLeast(u.atk * 0.30f) + meltaBonus) * (if (crit) 1.6f else 1f)).toInt()
+
                             target.hp = (target.hp - rawDmg).coerceAtLeast(0)
                             target.hitFlashSec = 0.16f
+                            if (crit) screenShakeSec = maxOf(screenShakeSec, 0.14f)
+
+                            // Record slain enemy immediately for Bestiary
+                            if (!target.isAlly && target.hp == 0 && target.enemyId != null) {
+                                killedEnemyIds.add(target.enemyId)
+                            }
+
+                            // Lifesteal for Lanbo / Blood Fury enemies
+                            if ((u.archetype == HeroCombatArchetype.LIFESTEAL_CARRY || u.enemyFaction == EnemyFaction.BLOOD_FURY) && rawDmg > 0) {
+                                val vamp = (rawDmg * 0.25f).toInt().coerceAtLeast(15)
+                                u.hp = (u.hp + vamp).coerceAtMost(u.maxHp)
+                                dmgNums.add(BattleDamageNum("+$vamp", u.x, u.y - 0.08f, android.graphics.Color.parseColor("#38FF7A"), 0.65f))
+                            }
+
+                            // Damage popup color coding: White / Gold Crit / Toxic Green / Fire Orange
+                            val (labelText, numColor) = when {
+                                u.enemyFaction == EnemyFaction.PLAGUE_ROT || u.enemyFaction == EnemyFaction.STAR_SWARM ->
+                                    "剧毒 -$rawDmg" to android.graphics.Color.parseColor("#84CC16")
+                                u.archetype == HeroCombatArchetype.BURN_AOE ->
+                                    "灼烧 -$rawDmg" to android.graphics.Color.parseColor("#FF7A2F")
+                                isTrueDmg && isUlt ->
+                                    "真伤 -$rawDmg!" to android.graphics.Color.parseColor("#FFE680")
+                                crit ->
+                                    "暴击 -$rawDmg!" to android.graphics.Color.parseColor("#FFD25A")
+                                else ->
+                                    "-$rawDmg" to android.graphics.Color.WHITE
+                            }
+                            dmgNums.add(
+                                BattleDamageNum(
+                                    text = labelText,
+                                    x = target.x + (Random.nextFloat() - 0.5f) * 0.05f,
+                                    y = target.y - 0.05f,
+                                    colorInt = numColor
+                                )
+                            )
 
                             val beamColor = when {
-                                !u.isAlly && u.enemyKind == 0 -> OrkGreen
-                                !u.isAlly && u.enemyKind == 1 -> VoidPurple
-                                !u.isAlly -> CrimsonBright
-                                u.heroId == "omega" -> CrtGreen
-                                u.heroId == "cassius" -> FrostCyan
-                                u.heroId == "lanbo" -> FlameOrange
-                                u.heroId == "tielong" -> BrassBright
-                                else -> CrimsonBright
+                                !u.isAlly -> u.enemyFaction?.themeColor ?: CrimsonBright
+                                u.archetype == HeroCombatArchetype.FROST_NUKE -> FrostCyan
+                                u.archetype == HeroCombatArchetype.ORBITAL_BEAM -> CrtGreen
+                                u.archetype == HeroCombatArchetype.BURN_AOE -> FlameOrange
+                                else -> BrassBright
                             }
-                            val isMeleeSlash = u.heroId in listOf("gore", "lanbo", "tielong", "cassius")
                             vfxList.add(
                                 BattleVfxBeam(
                                     startX = u.x,
@@ -350,28 +463,23 @@ fun PixelBattleOverlay(
                                     endX = target.x,
                                     endY = target.y,
                                     color = beamColor,
-                                    isSlash = isMeleeSlash,
+                                    isSlash = u.archetype in listOf(
+                                        HeroCombatArchetype.STANDARD_MELEE,
+                                        HeroCombatArchetype.LIFESTEAL_CARRY,
+                                        HeroCombatArchetype.HOOK_TANK,
+                                        HeroCombatArchetype.EXECUTION_ASSASSIN
+                                    ),
                                     life = if (isUlt) 0.42f else 0.24f
                                 )
                             )
-                            dmgNums.add(
-                                BattleDamageNum(
-                                    text = if (crit) "暴击 -$rawDmg!" else "-$rawDmg",
-                                    x = target.x + (Random.nextFloat() - 0.5f) * 0.05f,
-                                    y = target.y - 0.05f,
-                                    colorInt = if (crit) android.graphics.Color.parseColor("#FFD25A")
-                                    else if (u.isAlly) android.graphics.Color.WHITE
-                                    else android.graphics.Color.parseColor("#FF5C6A")
-                                )
-                            )
-                            if (isUlt && u.isAlly) {
-                                calloutBanner = "✦ 【${u.name}】释放核心必杀！重创 ${target.name} -$rawDmg"
-                            }
+                        }
+
+                        if (isUlt && u.isAlly) {
+                            calloutBanner = "✦ 【${u.name}】释放核心必杀技，重创敌阵！"
                         }
                     }
                 }
 
-                // Decay VFX and damage popups
                 val vIter = vfxList.iterator()
                 while (vIter.hasNext()) {
                     val v = vIter.next()
@@ -392,7 +500,7 @@ fun PixelBattleOverlay(
     val pixelPaint = remember {
         android.graphics.Paint().apply {
             isAntiAlias = false
-            textSize = 26f
+            textSize = 25f
             typeface = android.graphics.Typeface.MONOSPACE
             isFakeBoldText = true
             textAlign = android.graphics.Paint.Align.CENTER
@@ -400,33 +508,33 @@ fun PixelBattleOverlay(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = ObsidianHull
-    ) {
+    // Micro screen shake offset on crit / ult
+    val shakeX = if (screenShakeSec > 0f) (sin(elapsedBattleSec * 120f) * 8f).roundToInt() else 0
+    val shakeY = if (screenShakeSec > 0f) (sin(elapsedBattleSec * 95f) * 5f).roundToInt() else 0
+
+    Surface(modifier = Modifier.fillMaxSize(), color = ObsidianHull) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(12.dp)
         ) {
-            // Top Battle Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    WaxSealBadge(text = "第 ${state.campaignStage} 关")
-                    Spacer(Modifier.width(8.dp))
+                    WaxSealBadge(text = if (isBossStage) "BOSS 第${stage}关" else "第 ${stage} 关")
+                    Spacer(Modifier.width(7.dp))
                     Text(
-                        text = "5v5 像素远征实战",
+                        text = planet.name,
                         style = MaterialTheme.typography.titleMedium,
                         color = BrassBright
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ClickableChip(
-                        label = "${speedMult}x 倍速",
+                        label = "${speedMult}x",
                         selected = speedMult == 2,
                         accent = CrtGreen,
                         onClick = { speedMult = if (speedMult == 1) 2 else 1 },
@@ -442,9 +550,8 @@ fun PixelBattleOverlay(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
-            // Live CRT Battle Callout
             CrtTerminalBox {
                 Text(
                     text = "> $calloutBanner",
@@ -455,11 +562,12 @@ fun PixelBattleOverlay(
 
             Spacer(Modifier.height(8.dp))
 
-            // Main Pixel Combat Canvas
+            // Main Pixel Combat Canvas with Micro-Shake + Diagonal Ultimate Cut-in Banner!
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .offset { IntOffset(shakeX, shakeY) }
                     .border(BorderStroke(1.5.dp, BrassGold), RoundedCornerShape(6.dp))
                     .background(Color(0xFF0A0D13), RoundedCornerShape(6.dp))
             ) {
@@ -468,25 +576,20 @@ fun PixelBattleOverlay(
                         .fillMaxSize()
                         .testTag("pixel_battle_canvas")
                 ) {
+                    val animFrame = (elapsedBattleSec * 3.5f).toInt()
                     val unusedTick = frameTick
                     val w = size.width
                     val h = size.height
 
-                    // Gothic deck floor grid
+                    // Planet-tinted gothic combat floor
                     drawRect(
                         brush = Brush.verticalGradient(
                             listOf(Color(0xFF080A10), Color(0xFF151924), Color(0xFF1A1417))
                         )
                     )
                     for (gx in 1..7) {
-                        drawLine(
-                            color = BrassDim.copy(alpha = 0.16f),
-                            start = Offset(w * gx / 8f, 0f),
-                            end = Offset(w * gx / 8f, h),
-                            strokeWidth = 1f
-                        )
+                        drawLine(BrassDim.copy(alpha = 0.16f), Offset(w * gx / 8f, 0f), Offset(w * gx / 8f, h), 1f)
                     }
-                    // Center battlefield divider
                     drawLine(
                         color = WaxCrimson.copy(alpha = 0.45f),
                         start = Offset(w * 0.5f, 0f),
@@ -495,83 +598,60 @@ fun PixelBattleOverlay(
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
                     )
 
-                    val spriteScale = (w / 108f).coerceIn(3.2f, 5.2f)
+                    val spriteScale = (w / 118f).coerceIn(2.9f, 4.6f)
 
-                    // Draw units + HP & Energy bars
                     units.forEach { u ->
                         if (u.hp <= 0) return@forEach
                         val ux = u.x * w
                         val uy = u.y * h
+                        val lungeDir = if (u.isAlly) 1f else -1f
+                        val lungePx = if (u.lungeSec > 0f) lungeDir * 18f * (u.lungeSec / 0.20f) else 0f
 
-                        // Ground shadow + Hooked target reticle
                         drawOval(
                             color = Color.Black.copy(alpha = 0.55f),
-                            topLeft = Offset(ux - 26f, uy + 24f),
-                            size = Size(52f, 14f)
+                            topLeft = Offset(ux - 24f, uy + 24f),
+                            size = Size(48f, 12f)
                         )
                         if (u.hookedMark) {
-                            drawCircle(
-                                color = CrimsonBright.copy(alpha = 0.7f),
-                                radius = 34f,
-                                center = Offset(ux, uy),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(3f)
-                            )
+                            drawCircle(CrimsonBright.copy(alpha = 0.78f), 34f, Offset(ux, uy), style = Stroke(3f))
                         }
 
-                        val sprite = if (u.isAlly && u.heroId != null) {
-                            PixelSpriteEngine.getHeroBattleSprite(u.heroId)
-                        } else {
-                            PixelSpriteEngine.getEnemySprite(u.enemyKind)
-                        }
-
-                        drawPixelSprite(
-                            sprite = sprite,
+                        drawPixelUnit(
+                            config = u.pixelConfig,
                             centerX = ux,
                             centerY = uy,
                             pixelScale = spriteScale,
+                            frame = animFrame,
                             flipHorizontal = !u.isAlly,
-                            tintFlashWhite = u.hitFlashSec > 0f
+                            lungeOffsetPx = lungePx,
+                            hitFlashWhite = u.hitFlashSec > 0f,
+                            animPhaseSec = elapsedBattleSec
                         )
 
-                        // HP Bar
-                        val barW = 54f
+                        // HP & Energy bars
+                        val barW = if (u.isBoss) 72f else 52f
+                        val barY = if (u.isBoss) uy - 54f else uy - 42f
                         val barLeft = ux - barW / 2f
                         val hpRatio = (u.hp.toFloat() / u.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        drawRect(Color(0xFF1A1D24), Offset(barLeft, uy - 44f), Size(barW, 7f))
+                        drawRect(Color(0xFF1A1D24), Offset(barLeft, barY), Size(barW, 7f))
                         drawRect(
-                            color = if (u.isAlly) CrtGreen else CrimsonBright,
-                            topLeft = Offset(barLeft, uy - 44f),
+                            color = if (u.isAlly) CrtGreen else if (u.isBoss) FlameOrange else CrimsonBright,
+                            topLeft = Offset(barLeft, barY),
                             size = Size(barW * hpRatio, 7f)
                         )
-                        // Energy Bar (allies)
                         if (u.isAlly) {
-                            drawRect(Color(0xFF12151C), Offset(barLeft, uy - 35f), Size(barW, 4f))
-                            drawRect(
-                                color = BrassBright,
-                                topLeft = Offset(barLeft, uy - 35f),
-                                size = Size(barW * (u.energy / 100f).coerceIn(0f, 1f), 4f)
-                            )
+                            drawRect(Color(0xFF12151C), Offset(barLeft, barY + 9f), Size(barW, 4f))
+                            drawRect(BrassBright, Offset(barLeft, barY + 9f), Size(barW * (u.energy / 100f).coerceIn(0f, 1f), 4f))
                         }
                     }
 
-                    // Draw Laser Beams, Chainsword Slash Arcs & Gore's Heavy Iron Hook Chain!
+                    // Beams, Slashes & Gore's Heavy Iron Hook Chain
                     vfxList.forEach { v ->
                         val p1 = Offset(v.startX * w, v.startY * h)
                         val p2 = Offset(v.endX * w, v.endY * h)
                         if (v.isChainHook) {
-                            drawLine(
-                                color = BrassBright,
-                                start = p1,
-                                end = p2,
-                                strokeWidth = 8f,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 6f))
-                            )
-                            drawLine(
-                                color = CrimsonBright,
-                                start = p1,
-                                end = p2,
-                                strokeWidth = 3f
-                            )
+                            drawLine(BrassBright, p1, p2, strokeWidth = 8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 6f)))
+                            drawLine(CrimsonBright, p1, p2, strokeWidth = 3f)
                             drawCircle(CrimsonBright, radius = 14f, center = p2)
                         } else if (v.isSlash) {
                             drawArc(
@@ -581,41 +661,113 @@ fun PixelBattleOverlay(
                                 useCenter = false,
                                 topLeft = Offset(p2.x - 36f, p2.y - 36f),
                                 size = Size(72f, 72f),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                    width = 9f,
-                                    cap = StrokeCap.Round
-                                )
+                                style = Stroke(width = 9f, cap = StrokeCap.Round)
                             )
                         } else {
-                            drawLine(
-                                color = v.color.copy(alpha = 0.4f),
-                                start = p1,
-                                end = p2,
-                                strokeWidth = 10f
-                            )
-                            drawLine(
-                                color = v.color,
-                                start = p1,
-                                end = p2,
-                                strokeWidth = 3.5f
-                            )
+                            drawLine(v.color.copy(alpha = 0.4f), p1, p2, strokeWidth = 10f)
+                            drawLine(v.color, p1, p2, strokeWidth = 3.5f)
                         }
                     }
 
-                    // Draw Pixel Damage Numbers
+                    // Pixel Damage Popups
                     dmgNums.forEach { dn ->
                         pixelPaint.color = dn.colorInt
                         pixelPaint.alpha = (dn.life.coerceIn(0f, 1f) * 255).toInt()
-                        drawContext.canvas.nativeCanvas.drawText(
-                            dn.text,
-                            dn.x * w,
-                            dn.y * h,
-                            pixelPaint
-                        )
+                        drawContext.canvas.nativeCanvas.drawText(dn.text, dn.x * w, dn.y * h, pixelPaint)
                     }
                 }
 
-                // Victory / Defeat Result Modal inside Battle View
+                // Dark Brass Diagonal Cut-in Ultimate Banner for Gold / Red Heroes!
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = activeCutIn != null,
+                    enter = slideInHorizontally { -it } + fadeIn(),
+                    exit = slideOutHorizontally { it } + fadeOut(),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    activeCutIn?.let { cut ->
+                        val isRed = cut.heroTemplate.rarity == HeroRarity.RED
+                        val borderCol = if (isRed) CrimsonBright else BrassBright
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(104.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            ObsidianHull.copy(alpha = 0.96f),
+                                            if (isRed) CrimsonDark.copy(alpha = 0.94f) else Color(0xFF3A2A12).copy(alpha = 0.94f),
+                                            ObsidianHull.copy(alpha = 0.90f)
+                                        )
+                                    )
+                                )
+                                .border(BorderStroke(2.dp, borderCol))
+                        ) {
+                            // Diagonal gothic slash accent
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val slash = Path().apply {
+                                    moveTo(size.width * 0.25f, 0f)
+                                    lineTo(size.width * 0.34f, 0f)
+                                    lineTo(size.width * 0.24f, size.height)
+                                    lineTo(size.width * 0.15f, size.height)
+                                    close()
+                                }
+                                drawPath(slash, color = borderCol.copy(alpha = 0.22f))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(84.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .border(2.dp, borderCol, RoundedCornerShape(6.dp))
+                                ) {
+                                    when {
+                                        !cut.customPortraitUri.isNullOrBlank() -> AsyncImage(
+                                            model = cut.customPortraitUri,
+                                            contentDescription = cut.heroTemplate.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        cut.heroTemplate.portraitDrawableRes != null -> Image(
+                                            painter = painterResource(cut.heroTemplate.portraitDrawableRes),
+                                            contentDescription = cut.heroTemplate.name,
+                                            contentScale = ContentScale.Crop,
+                                            alignment = Alignment.TopCenter,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        else -> ProceduralGothicHeroPortrait(
+                                            template = cut.heroTemplate,
+                                            haloAngle = 45f,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    WaxSealBadge(text = if (isRed) "✦ 超凡奥义 · RED CUT-IN ✦" else "✦ 传说必杀 · GOLD CUT-IN ✦")
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = cut.skillName,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = borderCol
+                                    )
+                                    Text(
+                                        text = "${cut.heroTemplate.name} · ${cut.heroTemplate.quote}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                        color = Parchment,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Victory / Defeat Overlay
                 if (battleStatus != "RUNNING") {
                     val isWin = battleStatus == "VICTORY"
                     Box(
@@ -626,7 +778,7 @@ fun PixelBattleOverlay(
                     ) {
                         Surface(
                             modifier = Modifier
-                                .fillMaxWidth(0.86f)
+                                .fillMaxWidth(0.88f)
                                 .padding(12.dp),
                             shape = RoundedCornerShape(8.dp),
                             color = SteelPlate,
@@ -639,25 +791,25 @@ fun PixelBattleOverlay(
                                 WaxSealBadge(text = if (isWin) "远征凯旋" else "战线溃败")
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = if (isWin) "第 ${state.campaignStage} 关告破！" else "第 ${state.campaignStage} 关遭遇强敌阻击",
+                                    text = if (isWin) "${planet.name} 第${stage}关告破！" else "第${stage}关遭遇强敌阻击",
                                     style = MaterialTheme.typography.headlineMedium,
                                     color = if (isWin) BrassBright else CrimsonBright
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = if (isWin) {
-                                        "缴获虚空晶、废铁与英雄碎片！点击结算推进下一星区。"
+                                        "本次肃清敌人 ${killedEnemyIds.size} 名已记入【肃清图鉴】！触发星球特产：${planet.specialty.label}"
                                     } else {
-                                        "提示：提升星级、穿戴锻造橙装或解锁首充【铁龙】可轻松破关！"
+                                        "已记录击杀 ${killedEnemyIds.size} 名敌军。建议升星、穿橙装或切换阵营星球发育！"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Parchment
                                 )
-                                Spacer(Modifier.height(16.dp))
+                                Spacer(Modifier.height(14.dp))
                                 GothicActionButton(
-                                    text = if (isWin) "凯旋结算并领取战利品" else "确认战报（查看破局援敕）",
+                                    text = if (isWin) "凯旋结算并领取特产" else "确认战报（查看破局援敕）",
                                     onClick = {
-                                        onFinish(isWin)
+                                        onFinish(isWin, killedEnemyIds.toList())
                                         onClose()
                                     },
                                     isCrimson = !isWin,
@@ -672,14 +824,13 @@ fun PixelBattleOverlay(
 
             Spacer(Modifier.height(8.dp))
 
-            // Quick Demo Shortcut to test Defeat Comeback Popup cleanly
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "我方阵位: 前2后3 · 戈尔自动触发开局铁链钩杀",
+                    text = "特产: ${planet.specialty.label}",
                     style = MaterialTheme.typography.labelSmall,
                     color = BrassGold
                 )

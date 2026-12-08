@@ -68,9 +68,11 @@ import com.example.ui.components.GmFloatingGearButton
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.TopResourceHud
 import com.example.ui.components.WaxSealBadge
+import com.example.ui.screens.BestiaryOverlay
 import com.example.ui.screens.BridgeSalvageScreen
 import com.example.ui.screens.ExpeditionScreen
 import com.example.ui.screens.GachaRevealOverlay
+import com.example.ui.screens.GeneSmelterDialog
 import com.example.ui.screens.HeroDetailOverlay
 import com.example.ui.screens.ImperialSupplyScreen
 import com.example.ui.screens.PixelBattleOverlay
@@ -80,7 +82,6 @@ import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.CrtGreen
 import com.example.ui.theme.ObsidianHull
-import com.example.ui.theme.Parchment
 import com.example.ui.theme.StarWarrantTheme
 import com.example.ui.theme.SteelPlate
 import com.example.ui.theme.TextSecondary
@@ -110,15 +111,23 @@ fun StarWarrantApp(
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val selectedHeroId by viewModel.selectedHeroDetailId.collectAsStateWithLifecycle()
     val showBattle by viewModel.showBattleOverlay.collectAsStateWithLifecycle()
+    val showBestiary by viewModel.showBestiaryOverlay.collectAsStateWithLifecycle()
+    val showSmelter by viewModel.showSmelterDialog.collectAsStateWithLifecycle()
     val showGm by viewModel.showGmPanel.collectAsStateWithLifecycle()
     val gachaReveal by viewModel.gachaReveal.collectAsStateWithLifecycle()
     val toastMsg by viewModel.toastMessage.collectAsStateWithLifecycle()
     val offlineReport by viewModel.offlineReport.collectAsStateWithLifecycle()
 
-    val rates = remember(state.cabins, state.heroes, state.morale, state.goldenAquilaSkinOwned) {
+    val rates = remember(
+        state.cabins,
+        state.heroes,
+        state.morale,
+        state.goldenAquilaSkinOwned,
+        state.claimedBestiaryRewards
+    ) {
         viewModel.computeProductionRates(state)
     }
-    val squadPower = remember(state.squadSlots, state.heroes, state.cabins) {
+    val squadPower = remember(state.squadSlots, state.heroes, state.cabins, state.claimedBestiaryRewards) {
         viewModel.computeSquadPower(state)
     }
     val activeAuras = remember(state.squadSlots) {
@@ -132,7 +141,6 @@ fun StarWarrantApp(
         }
     }
 
-    // Center vertical mobile viewport nicely on tablets/foldables while filling phones edge-to-edge
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -182,6 +190,9 @@ fun StarWarrantApp(
                             squadPower = squadPower,
                             activeAuras = activeAuras,
                             onLaunchBattle = viewModel::openBattle,
+                            onSelectPlanet = viewModel::selectPlanet,
+                            onOpenBestiary = { viewModel.toggleBestiary(true) },
+                            onOpenSmelter = { viewModel.toggleSmelter(true) },
                             onSwapSlots = viewModel::swapSquadSlots,
                             onToggleHeroInSquad = viewModel::toggleHeroInSquad,
                             onOpenHeroDetail = viewModel::openHeroDetail
@@ -200,6 +211,7 @@ fun StarWarrantApp(
                             onBuyAutoServitor = viewModel::buyAutoServitorChipSandbox,
                             onRentAutoServitor = viewModel::rentAutoServitor3Min,
                             onGachaPull = viewModel::performGachaPull,
+                            onOpenSmelter = { viewModel.toggleSmelter(true) },
                             onClaimBattlePass = viewModel::claimBattlePassStage
                         )
                     }
@@ -225,7 +237,23 @@ fun StarWarrantApp(
                 }
             }
 
-            // Full-Screen 5v5 Pixel Auto-Battle Overlay
+            // Full-Screen 30-Enemy Bestiary Overlay (6 Factions x 4-Tier Prismatic Seals)
+            if (showBestiary) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                ) {
+                    BestiaryOverlay(
+                        state = state,
+                        onClaimSeal = viewModel::claimBestiarySeal,
+                        onClaimAll = viewModel::claimAllBestiarySeals,
+                        onClose = { viewModel.toggleBestiary(false) }
+                    )
+                }
+            }
+
+            // Full-Screen 5v5 Pixel Auto-Battle Overlay (60 Modular Units + Cut-in Ultimates)
             if (showBattle) {
                 Box(
                     modifier = Modifier
@@ -241,7 +269,7 @@ fun StarWarrantApp(
                 }
             }
 
-            // Full-Screen Gacha Reveal Stage Overlay (Upper 58% HeroPortraitStage + Gold/Red Burst)
+            // Full-Screen Gacha Reveal Stage Overlay (Upper 58% HeroPortraitStage)
             gachaReveal?.let { reveal ->
                 Box(
                     modifier = Modifier
@@ -294,12 +322,26 @@ fun StarWarrantApp(
         }
     }
 
-    // Collapsible GM Debugger Dialog
+    // Gene Smelter Dialog
+    if (showSmelter) {
+        GeneSmelterDialog(
+            state = state,
+            onSmeltByRarity = viewModel::smeltAllExcessByRarity,
+            onExchangeUniversal = viewModel::exchangeUniversalShard,
+            onDismiss = { viewModel.toggleSmelter(false) }
+        )
+    }
+
+    // Collapsible GM Debugger Dialog (v2 with 100 Tickets, 30 Heroes, +60/+500 Kills, +200 Universal Shards)
     if (showGm) {
         GmDebugDialog(
             state = state,
             onDismiss = { viewModel.toggleGmPanel(false) },
             onGrantResources = viewModel::gmGrantResources,
+            onGrantPullTickets100 = viewModel::gmGrantPullTickets100,
+            onUnlockAll30Heroes = viewModel::gmUnlockAll30Heroes,
+            onAddAllEnemyKills = viewModel::gmAddAllEnemyKills,
+            onGrantUniversalShards200 = viewModel::gmGrantUniversalShards200,
             onSetServerDay = viewModel::gmSetServerDay,
             onTriggerStarPopup = viewModel::gmTriggerStarUpPopup,
             onResetSave = viewModel::gmResetSave
@@ -348,12 +390,7 @@ private fun GothicBottomNavigationBar(
                 selected = selected,
                 onClick = { onSelectTab(tab) },
                 modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
-                icon = {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = tab.title
-                    )
-                },
+                icon = { Icon(imageVector = icon, contentDescription = tab.title) },
                 label = {
                     Text(
                         text = tab.title,

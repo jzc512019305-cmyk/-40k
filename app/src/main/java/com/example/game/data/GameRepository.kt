@@ -9,6 +9,7 @@ import com.example.game.model.CabinType
 import com.example.game.model.FlashOfferPopup
 import com.example.game.model.GameState
 import com.example.game.model.HeroInstance
+import com.example.game.model.HeroRarity
 import com.example.game.model.SectorNode
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -37,7 +38,7 @@ class GameRepository(private val context: Context) {
                 prefs[stateKey] = json
             }
         } catch (_: Exception) {
-            // Silently ignore transient IO failure in demo loop
+            // Silently ignore transient IO error in demo loop
         }
     }
 
@@ -53,9 +54,13 @@ class GameRepository(private val context: Context) {
             put("ceramite", state.ceramite)
             put("fuel", state.fuel)
             put("voidCrystals", state.voidCrystals)
+            put("warrantEssence", state.warrantEssence)
+            put("pullTickets", state.pullTickets)
+            put("geneSamples", state.geneSamples)
             put("forgedOrangeGear", state.forgedOrangeGear)
             put("morale", state.morale)
             put("campaignStage", state.campaignStage)
+            put("selectedPlanetId", state.selectedPlanetId)
             put("fleetDurability", state.fleetDurability)
             put("allianceAidClaimed", state.allianceAidClaimed)
             put("allianceLootCount", state.allianceLootCount)
@@ -69,6 +74,10 @@ class GameRepository(private val context: Context) {
             put("serverDay", state.serverDay)
             put("firstStarUpTriggered", state.firstStarUpTriggered)
             put("lastSavedMs", System.currentTimeMillis())
+
+            val uniObj = JSONObject()
+            state.universalShards.forEach { (r, count) -> uniObj.put(r.name, count) }
+            put("universalShards", uniObj)
 
             val heroesObj = JSONObject()
             state.heroes.forEach { (id, hero) ->
@@ -99,6 +108,18 @@ class GameRepository(private val context: Context) {
             val squadArr = JSONArray()
             state.squadSlots.forEach { slot -> squadArr.put(slot ?: JSONObject.NULL) }
             put("squadSlots", squadArr)
+
+            val planetStagesObj = JSONObject()
+            state.planetStages.forEach { (pid, stg) -> planetStagesObj.put(pid, stg) }
+            put("planetStages", planetStagesObj)
+
+            val killsObj = JSONObject()
+            state.enemyKills.forEach { (eid, cnt) -> killsObj.put(eid, cnt) }
+            put("enemyKills", killsObj)
+
+            val bestiaryClaimedArr = JSONArray()
+            state.claimedBestiaryRewards.forEach { bestiaryClaimedArr.put(it) }
+            put("claimedBestiaryRewards", bestiaryClaimedArr)
 
             val bpArr = JSONArray()
             state.battlePassClaimedStages.forEach { bpArr.put(it) }
@@ -135,19 +156,24 @@ class GameRepository(private val context: Context) {
         return root.toString()
     }
 
+    /**
+     * Backward-compatible deserialization: safely merges older saves with all 30 heroes,
+     * 8 planets, 30-enemy bestiary, universal shards, and pull tickets.
+     */
     private fun deserialize(raw: String): GameState {
         val default = HeroCatalog.createDefaultState()
         val root = JSONObject(raw)
         val now = System.currentTimeMillis()
 
+        // Merge saved heroes onto all 30 default heroes
         val heroesMap = default.heroes.toMutableMap()
         root.optJSONObject("heroes")?.let { hObj ->
-            heroesMap.keys.toList().forEach { id ->
-                hObj.optJSONObject(id)?.let { item ->
-                    heroesMap[id] = HeroInstance(
-                        id = id,
+            HeroesData.allHeroes.forEach { t ->
+                hObj.optJSONObject(t.id)?.let { item ->
+                    heroesMap[t.id] = HeroInstance(
+                        id = t.id,
                         owned = item.optBoolean("owned", false),
-                        star = item.optInt("star", 1).coerceIn(1, 10),
+                        star = item.optInt("star", t.rarity.initialStar).coerceIn(1, 10),
                         shards = item.optInt("shards", 0),
                         weaponLevel = item.optInt("weaponLevel", 0),
                         equippedOrangeGear = item.optInt("equippedOrangeGear", 0),
@@ -173,8 +199,37 @@ class GameRepository(private val context: Context) {
         val squadSlots = MutableList<String?>(5) { idx -> default.squadSlots.getOrNull(idx) }
         root.optJSONArray("squadSlots")?.let { arr ->
             for (i in 0 until minOf(5, arr.length())) {
-                squadSlots[i] = if (arr.isNull(i)) null else arr.optString(i).ifBlank { null }
+                val id = if (arr.isNull(i)) null else arr.optString(i).ifBlank { null }
+                squadSlots[i] = if (id != null && HeroesData.byId.containsKey(id)) id else null
             }
+        }
+
+        val uniMap = default.universalShards.toMutableMap()
+        root.optJSONObject("universalShards")?.let { uObj ->
+            HeroRarity.entries.forEach { r ->
+                if (uObj.has(r.name)) uniMap[r] = uObj.optInt(r.name, 0).coerceAtLeast(0)
+            }
+        }
+
+        val planetStages = PlanetsData.defaultPlanetStages().toMutableMap()
+        root.optJSONObject("planetStages")?.let { pObj ->
+            PlanetsData.allPlanets.forEach { p ->
+                if (pObj.has(p.id)) {
+                    planetStages[p.id] = pObj.optInt(p.id, 1).coerceAtLeast(1)
+                }
+            }
+        }
+
+        val killsMap = default.enemyKills.toMutableMap()
+        root.optJSONObject("enemyKills")?.let { kObj ->
+            EnemiesData.allEnemies.forEach { e ->
+                if (kObj.has(e.id)) killsMap[e.id] = kObj.optInt(e.id, 0).coerceAtLeast(0)
+            }
+        }
+
+        val claimedBestiary = mutableSetOf<String>()
+        root.optJSONArray("claimedBestiaryRewards")?.let { arr ->
+            for (i in 0 until arr.length()) claimedBestiary.add(arr.optString(i))
         }
 
         val bpSet = mutableSetOf<Int>()
@@ -222,17 +277,28 @@ class GameRepository(private val context: Context) {
             } else null
         }
 
+        val selectedPlanet = root.optString("selectedPlanetId", default.selectedPlanetId)
+            .takeIf { PlanetsData.byId.containsKey(it) } ?: default.selectedPlanetId
+
         return GameState(
             scrap = root.optLong("scrap", default.scrap),
             ceramite = root.optLong("ceramite", default.ceramite),
             fuel = root.optLong("fuel", default.fuel),
             voidCrystals = root.optLong("voidCrystals", default.voidCrystals),
+            warrantEssence = root.optLong("warrantEssence", default.warrantEssence),
+            pullTickets = root.optInt("pullTickets", default.pullTickets),
+            geneSamples = root.optLong("geneSamples", default.geneSamples),
             forgedOrangeGear = root.optInt("forgedOrangeGear", default.forgedOrangeGear),
             morale = root.optInt("morale", default.morale),
+            universalShards = uniMap,
             heroes = heroesMap,
             cabins = cabinsMap,
             squadSlots = squadSlots,
             campaignStage = root.optInt("campaignStage", 1).coerceAtLeast(1),
+            selectedPlanetId = selectedPlanet,
+            planetStages = planetStages,
+            enemyKills = killsMap,
+            claimedBestiaryRewards = claimedBestiary,
             fleetDurability = root.optInt("fleetDurability", 2000).coerceIn(0, 2000),
             sectorNodes = mergedNodes,
             allianceAidClaimed = root.optBoolean("allianceAidClaimed", false),

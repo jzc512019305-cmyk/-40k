@@ -2,10 +2,12 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,24 +45,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.game.data.EnemiesData
 import com.example.game.data.HeroCatalog
+import com.example.game.data.HeroesData
+import com.example.game.data.PlanetsData
+import com.example.game.model.BestiarySealTier
 import com.example.game.model.GameState
 import com.example.game.model.HeroInstance
+import com.example.game.model.HeroRarity
 import com.example.game.model.HeroTemplate
-import com.example.game.model.VectorPortraitStyle
+import com.example.game.pixel.PixelUnitRenderer
 import com.example.game.viewmodel.ActiveFactionAura
+import com.example.ui.components.ClickableChip
 import com.example.ui.components.CrtTerminalBox
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.GothicCard
-import com.example.ui.components.GothicVectorHeroPortrait
 import com.example.ui.components.HeroPortraitStage
+import com.example.ui.components.ProceduralGothicHeroPortrait
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StarPipsRow
 import com.example.ui.components.WaxSealBadge
@@ -73,7 +84,6 @@ import com.example.ui.theme.FrostCyan
 import com.example.ui.theme.IronPanel
 import com.example.ui.theme.ObsidianHull
 import com.example.ui.theme.Parchment
-import com.example.ui.theme.SteelPlate
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WaxCrimson
 
@@ -83,12 +93,45 @@ fun ExpeditionScreen(
     squadPower: Int,
     activeAuras: List<ActiveFactionAura>,
     onLaunchBattle: () -> Unit,
+    onSelectPlanet: (String) -> Unit,
+    onOpenBestiary: () -> Unit,
+    onOpenSmelter: () -> Unit,
     onSwapSlots: (Int, Int) -> Unit,
     onToggleHeroInSquad: (String) -> Unit,
     onOpenHeroDetail: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedSwapSlot by remember { mutableStateOf<Int?>(null) }
+    var rarityFilter by remember { mutableStateOf<HeroRarity?>(null) }
+    var showPlanetSelector by remember { mutableStateOf(false) }
+
+    val currentPlanet = remember(state.selectedPlanetId) {
+        PlanetsData.byId[state.selectedPlanetId] ?: PlanetsData.allPlanets.first()
+    }
+    val planetStage = state.currentPlanetStage
+    val isNextBoss = planetStage % 5 == 0
+    val bestiaryBonus = remember(state.claimedBestiaryRewards) { HeroCatalog.computeBestiaryGlobalBonus(state) }
+
+    val claimableBestiary = remember(state.enemyKills, state.claimedBestiaryRewards) {
+        var c = 0
+        EnemiesData.allEnemies.forEach { e ->
+            val k = state.enemyKills[e.id] ?: 0
+            BestiarySealTier.entries.forEach { t ->
+                if (k >= t.killsRequired && "${e.id}:${t.killsRequired}" !in state.claimedBestiaryRewards) c++
+            }
+        }
+        c
+    }
+
+    val filteredHeroes = remember(rarityFilter, state.heroes) {
+        val base = if (rarityFilter == null) HeroesData.allHeroes
+        else HeroesData.allHeroes.filter { it.rarity == rarityFilter }
+        // Sort owned first, then highest rarity first
+        base.sortedWith(
+            compareByDescending<HeroTemplate> { state.heroes[it.id]?.owned == true }
+                .thenByDescending { it.rarity.ordinal }
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -97,57 +140,100 @@ fun ExpeditionScreen(
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Campaign Expedition Banner & Launch 5v5 Battle CTA
+        // 1. 8-Planet Free Expedition Entry Card
         item {
-            GothicCard(borderColor = BrassGold) {
+            GothicCard(borderColor = if (isNextBoss) CrimsonBright else BrassGold) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Crisp Pixel-Art Planet Emblem
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(ObsidianHull)
+                            .border(1.5.dp, BrassGold, RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val bmp = PixelUnitRenderer.getPixelPlanetBitmap(currentPlanet)
+                            val dim = (size.minDimension * 0.82f).toInt()
+                            val off = ((size.minDimension - dim) / 2f).toInt()
+                            drawImage(bmp, IntOffset(off, off), IntSize(dim, dim), filterQuality = FilterQuality.None)
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            WaxSealBadge(text = "远征第 ${state.campaignStage} 关")
-                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "战团战力 $squadPower",
+                                text = currentPlanet.name,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = CrtGreen
+                                color = BrassBright
                             )
+                            Spacer(Modifier.width(6.dp))
+                            WaxSealBadge(text = if (isNextBoss) "第${planetStage}关 BOSS!" else "第 $planetStage 关")
                         }
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "敌军情报：绿皮废铁帮 · 噬星蝗潮 · 裂隙畸变体",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
+                            text = "战团战力 $squadPower · 特产：${currentPlanet.specialty.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CrtGreen
                         )
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     GothicActionButton(
-                        text = "开启远征",
+                        text = "切换远征星球 (8星)",
+                        onClick = { showPlanetSelector = true },
+                        testTag = "switch_expedition_planet_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = if (isNextBoss) "讨伐大魔BOSS" else "开启远征",
                         onClick = onLaunchBattle,
                         isCrimson = true,
-                        testTag = "launch_expedition_battle_button"
+                        testTag = "launch_expedition_battle_button",
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // 2. 5-Slot Tactical Formation (Front 2 + Back 3) & Faction Auras
+        // 2. Quick Access Bar: 30-Enemy Bestiary + Gene Smelter
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GothicActionButton(
+                    text = if (claimableBestiary > 0) "肃清图鉴 (可领$claimableBestiary)" else "肃清图鉴 (${bestiaryBonus.totalClaimedSeals}/120)",
+                    onClick = onOpenBestiary,
+                    isCrt = claimableBestiary > 0,
+                    testTag = "open_bestiary_button",
+                    modifier = Modifier.weight(1f)
+                )
+                GothicActionButton(
+                    text = "基因熔炼炉 (精粹:${state.warrantEssence})",
+                    onClick = onOpenSmelter,
+                    testTag = "open_gene_smelter_button",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 3. 5-Slot Tactical Formation & 5-Faction Auras
         item {
             GothicCard(borderColor = BrassDim) {
                 SectionHeader(
                     title = "5人战术站位（前排2格 + 后排3格）",
-                    subtitle = if (selectedSwapSlot != null) "再点击另一个阵位即可交换站位" else "点击任意阵位进行换位调整 · 阵营光环实时生效"
+                    subtitle = if (selectedSwapSlot != null) "再点击另一个阵位即可交换站位" else "点击阵位换位 · 五大阵营光环实时叠加"
                 )
                 Spacer(Modifier.height(6.dp))
 
-                // Front 2 Slots
-                Text(
-                    text = "前排承伤位（抗线 / 戈尔钩杀）",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = BrassGold
-                )
-                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -160,9 +246,8 @@ fun ExpeditionScreen(
                             isSelected = selectedSwapSlot == slotIdx,
                             onClick = {
                                 val prev = selectedSwapSlot
-                                if (prev == null) {
-                                    selectedSwapSlot = slotIdx
-                                } else {
+                                if (prev == null) selectedSwapSlot = slotIdx
+                                else {
                                     onSwapSlots(prev, slotIdx)
                                     selectedSwapSlot = null
                                 }
@@ -171,16 +256,7 @@ fun ExpeditionScreen(
                         )
                     }
                 }
-
-                Spacer(Modifier.height(8.dp))
-
-                // Back 3 Slots
-                Text(
-                    text = "后排输出 / 辅助位",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FrostCyan
-                )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -193,9 +269,8 @@ fun ExpeditionScreen(
                             isSelected = selectedSwapSlot == slotIdx,
                             onClick = {
                                 val prev = selectedSwapSlot
-                                if (prev == null) {
-                                    selectedSwapSlot = slotIdx
-                                } else {
+                                if (prev == null) selectedSwapSlot = slotIdx
+                                else {
                                     onSwapSlots(prev, slotIdx)
                                     selectedSwapSlot = null
                                 }
@@ -207,18 +282,17 @@ fun ExpeditionScreen(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Faction Auras CRT Readout
                 CrtTerminalBox {
                     if (activeAuras.isEmpty()) {
                         Text(
-                            text = "> 阵营光环未激活：编入 ≥2 名同阵营英雄触发铁卫/齿轮/烈焰光环",
+                            text = "> 编入 ≥2 名同阵营英雄激活：铁卫护甲 / 齿轮攻速 / 烈焰回能 / 星防生命 / 浪商暴击",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
                     } else {
                         activeAuras.forEach { aura ->
                             Text(
-                                text = "> [激活] ${aura.faction.displayName}(${aura.count}人)：${aura.bonusSummary}",
+                                text = "> [光环] ${aura.faction.displayName}(${aura.count}人)：${aura.bonusSummary}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = aura.faction.badgeColor
                             )
@@ -228,22 +302,55 @@ fun ExpeditionScreen(
             }
         }
 
-        // 3. Hero Roster (6 Iconic Heroes -> Tap for Large Portrait Detail Screen)
+        // 4. 30-Hero Roster with 5-Tier Rarity Filter Tabs
         item {
+            val ownedCount = state.heroes.values.count { it.owned }
             SectionHeader(
-                title = "远征英雄名录（点击进入大立绘养成页）",
-                subtitle = "支持 1~10★ 质变升星、专武强化、一键穿橙装与导入本地立绘"
+                title = "远征英雄名录（已解锁 $ownedCount / 30）",
+                subtitle = "点击任意英雄进入大立绘详情页 · 支持本地换图与万能碎片升星"
             )
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ClickableChip(
+                    label = "全部(30)",
+                    selected = rarityFilter == null,
+                    accent = BrassBright,
+                    onClick = { rarityFilter = null },
+                    testTag = "hero_filter_all"
+                )
+                listOf(
+                    HeroRarity.RED to "红(2)",
+                    HeroRarity.GOLD to "金(4)",
+                    HeroRarity.PURPLE to "紫(6)",
+                    HeroRarity.BLUE to "蓝(8)",
+                    HeroRarity.GREEN to "绿(10)"
+                ).forEach { (r, lbl) ->
+                    ClickableChip(
+                        label = lbl,
+                        selected = rarityFilter == r,
+                        accent = r.color,
+                        onClick = { rarityFilter = r },
+                        testTag = "hero_filter_${r.name.lowercase()}"
+                    )
+                }
+            }
         }
 
-        items(HeroCatalog.heroes, key = { it.id }) { template ->
-            val inst = state.heroes[template.id] ?: HeroInstance(template.id)
+        items(filteredHeroes, key = { it.id }) { template ->
+            val inst = state.heroes[template.id] ?: HeroInstance(template.id, star = template.rarity.initialStar)
             val inSquad = template.id in state.squadSlots
-            val power = HeroCatalog.computeHeroPower(template, inst)
+            val power = HeroCatalog.computeHeroPower(template, inst, bestiaryBonus)
+            val uniAvail = state.universalShards[template.rarity] ?: 0
 
             HeroRosterRow(
                 template = template,
                 instance = inst,
+                universalShardsAvail = uniAvail,
                 inSquad = inSquad,
                 power = power,
                 onOpenDetail = { onOpenHeroDetail(template.id) },
@@ -252,6 +359,14 @@ fun ExpeditionScreen(
         }
 
         item { Spacer(Modifier.height(14.dp)) }
+    }
+
+    if (showPlanetSelector) {
+        PlanetSelectorDialog(
+            state = state,
+            onSelectPlanet = onSelectPlanet,
+            onDismiss = { showPlanetSelector = false }
+        )
     }
 }
 
@@ -268,14 +383,14 @@ private fun SquadSlotTile(
     val inst = heroId?.let { state.heroes[it] }
     Box(
         modifier = modifier
-            .height(64.dp)
+            .height(62.dp)
             .clip(RoundedCornerShape(5.dp))
             .background(if (isSelected) BrassGold.copy(alpha = 0.22f) else IronPanel)
             .border(
                 width = if (isSelected) 2.dp else 1.dp,
                 color = when {
                     isSelected -> CrtGreen
-                    template != null -> template.rarity.color.copy(alpha = 0.8f)
+                    template != null -> template.rarity.color.copy(alpha = 0.85f)
                     else -> BrassDim.copy(alpha = 0.4f)
                 },
                 shape = RoundedCornerShape(5.dp)
@@ -293,11 +408,7 @@ private fun SquadSlotTile(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = slotLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
+                    Text(slotLabel, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                     Icon(
                         imageVector = Icons.Filled.SwapHoriz,
                         contentDescription = "换位",
@@ -308,7 +419,7 @@ private fun SquadSlotTile(
                 Text(
                     text = template.name.substringAfter("·", template.name),
                     style = MaterialTheme.typography.titleSmall,
-                    color = BrassBright,
+                    color = template.rarity.color,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -335,17 +446,20 @@ private fun SquadSlotTile(
 private fun HeroRosterRow(
     template: HeroTemplate,
     instance: HeroInstance,
+    universalShardsAvail: Int,
     inSquad: Boolean,
     power: Int,
     onOpenDetail: () -> Unit,
     onToggleSquad: () -> Unit
 ) {
     val nextNeed = HeroCatalog.shardsNeededForNextStar(instance.star)
-    val canStarUp = instance.owned && nextNeed != null && instance.shards >= nextNeed
+    val totalAvail = instance.shards + universalShardsAvail
+    val canStarUp = (instance.owned && nextNeed != null && totalAvail >= nextNeed) ||
+        (!instance.owned && totalAvail >= template.rarity.synthShards)
 
     GothicCard(
-        borderColor = if (canStarUp) CrtGreen else if (instance.owned) template.rarity.color.copy(alpha = 0.7f) else BrassDim.copy(alpha = 0.35f),
-        contentPadding = PaddingValues(10.dp)
+        borderColor = if (canStarUp) CrtGreen else if (instance.owned) template.rarity.color.copy(alpha = 0.72f) else BrassDim.copy(alpha = 0.35f),
+        contentPadding = PaddingValues(9.dp)
     ) {
         Row(
             modifier = Modifier
@@ -354,39 +468,32 @@ private fun HeroRosterRow(
                 .testTag("hero_card_${template.id}"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Portrait Thumbnail (Custom URI > Drawable > Vector)
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(60.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(ObsidianHull)
                     .border(1.5.dp, template.rarity.color, RoundedCornerShape(6.dp))
             ) {
                 when {
-                    !instance.customPortraitUri.isNullOrBlank() -> {
-                        AsyncImage(
-                            model = instance.customPortraitUri,
-                            contentDescription = template.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    template.portraitDrawableRes != null -> {
-                        Image(
-                            painter = painterResource(id = template.portraitDrawableRes),
-                            contentDescription = template.name,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    else -> {
-                        GothicVectorHeroPortrait(
-                            style = template.vectorPortraitStyle ?: VectorPortraitStyle.VERA_SISTER,
-                            haloAngle = 0f,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    !instance.customPortraitUri.isNullOrBlank() -> AsyncImage(
+                        model = instance.customPortraitUri,
+                        contentDescription = template.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    template.portraitDrawableRes != null -> Image(
+                        painter = painterResource(id = template.portraitDrawableRes),
+                        contentDescription = template.name,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    else -> ProceduralGothicHeroPortrait(
+                        template = template,
+                        haloAngle = 0f,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
                 if (!instance.owned) {
                     Box(
@@ -395,12 +502,7 @@ private fun HeroRosterRow(
                             .background(ObsidianHull.copy(alpha = 0.65f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = "未解锁",
-                            tint = Parchment,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Filled.Lock, contentDescription = "未解锁", tint = Parchment, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -413,58 +515,53 @@ private fun HeroRosterRow(
                         text = template.name,
                         style = MaterialTheme.typography.titleSmall,
                         color = BrassBright,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        text = template.rarity.label,
+                        text = template.rarity.shortLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = template.rarity.color
+                        color = template.rarity.color,
+                        fontWeight = FontWeight.Bold
                     )
                 }
                 if (instance.owned) {
                     StarPipsRow(star = instance.star)
                     Text(
-                        text = "战力 $power · 碎片 ${instance.shards}/${nextNeed ?: "MAX"} · 橙装 ${instance.equippedOrangeGear}/${instance.maxGearSlots}",
+                        text = "战力 $power · 碎片 ${instance.shards}(+万$universalShardsAvail)/${nextNeed ?: "MAX"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (canStarUp) CrtGreen else TextSecondary
                     )
                 } else {
                     Text(
                         text = template.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "碎片进度 ${instance.shards}/60 · 点此预览大立绘",
+                        text = "合成需 ${template.rarity.synthShards} 片 (已有 ${instance.shards}+万$universalShardsAvail)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = BrassGold
+                        color = if (canStarUp) CrtGreen else BrassGold
                     )
                 }
             }
 
             Spacer(Modifier.width(6.dp))
 
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                GothicActionButton(
-                    text = if (inSquad) "已上阵" else if (instance.owned) "上阵" else "详情",
-                    onClick = if (instance.owned) onToggleSquad else onOpenDetail,
-                    isCrt = inSquad,
-                    testTag = "toggle_squad_${template.id}"
-                )
-            }
+            GothicActionButton(
+                text = if (inSquad) "已上阵" else if (instance.owned) "上阵" else "详情",
+                onClick = if (instance.owned) onToggleSquad else onOpenDetail,
+                isCrt = inSquad,
+                testTag = "toggle_squad_${template.id}"
+            )
         }
     }
 }
 
-/**
- * Full-Screen Hero Detail Stage:
- * Upper 57% = HeroPortraitStage (large half/full body gothic portrait + local image import)
- * Lower 43% = 1~10★ Milestone Growth, Signature Weapon, One-Tap Equip Orange Gear & Skills
- */
 @Composable
 fun HeroDetailOverlay(
     heroId: String,
@@ -478,14 +575,13 @@ fun HeroDetailOverlay(
     BackHandler { onClose() }
 
     val template = HeroCatalog.heroById[heroId] ?: return
-    val inst = state.heroes[heroId] ?: HeroInstance(heroId)
+    val inst = state.heroes[heroId] ?: HeroInstance(heroId, star = template.rarity.initialStar)
     val nextNeed = HeroCatalog.shardsNeededForNextStar(inst.star)
-    val power = HeroCatalog.computeHeroPower(template, inst)
+    val uniAvail = state.universalShards[template.rarity] ?: 0
+    val bestiary = HeroCatalog.computeBestiaryGlobalBonus(state)
+    val power = HeroCatalog.computeHeroPower(template, inst, bestiary)
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = ObsidianHull
-    ) {
+    Surface(modifier = Modifier.fillMaxSize(), color = ObsidianHull) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Upper 57%: Large Hero Portrait Stage
             Box(
@@ -500,7 +596,6 @@ fun HeroDetailOverlay(
                     onCustomPortraitPicked = onCustomPortraitPicked,
                     modifier = Modifier.fillMaxSize()
                 )
-                // Back button overlay top-left below status
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
@@ -511,11 +606,7 @@ fun HeroDetailOverlay(
                         .border(1.dp, BrassGold, RoundedCornerShape(6.dp))
                         .testTag("hero_detail_back_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回远征战团",
-                        tint = BrassBright
-                    )
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = BrassBright)
                 }
             }
 
@@ -528,8 +619,7 @@ fun HeroDetailOverlay(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Core Growth Action Bar (Star Up / Weapon / One-Tap Orange Gear)
-                GothicCard(borderColor = BrassGold) {
+                GothicCard(borderColor = template.rarity.color) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -547,11 +637,18 @@ fun HeroDetailOverlay(
                                 color = Parchment
                             )
                         }
-                        Text(
-                            text = "碎片: ${inst.shards}/${nextNeed ?: "MAX"}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = BrassBright
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "专属 ${inst.shards} + 同阶万能 $uniAvail",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrassBright
+                            )
+                            Text(
+                                text = if (!inst.owned) "合成需 ${template.rarity.synthShards} 片" else "升星需 ${nextNeed ?: "MAX"} 片",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CrtGreen
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -561,9 +658,9 @@ fun HeroDetailOverlay(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val starBtnText = when {
-                            !inst.owned -> "合成招募 (${inst.shards}/60)"
+                            !inst.owned -> "合成 (${inst.shards + uniAvail}/${template.rarity.synthShards})"
                             nextNeed == null -> "已满 10★"
-                            else -> "升至 ${inst.star + 1}★ (${nextNeed}片)"
+                            else -> "升${inst.star + 1}★ (${nextNeed}片)"
                         }
                         GothicActionButton(
                             text = starBtnText,
@@ -577,7 +674,7 @@ fun HeroDetailOverlay(
                             onClick = onUpgradeWeapon,
                             enabled = inst.owned,
                             testTag = "hero_weapon_upgrade_button",
-                            modifier = Modifier.weight(0.9f)
+                            modifier = Modifier.weight(0.88f)
                         )
                         GothicActionButton(
                             text = "一键橙装(${state.forgedOrangeGear})",
@@ -590,10 +687,9 @@ fun HeroDetailOverlay(
                     }
                 }
 
-                // 1~10★ Qualitative Milestone Tracker
                 CrtTerminalBox {
                     Text(
-                        text = "质变卡点里程碑 // 3★(180片)开4技能 · 6★开专武质变 · 8★满芯片槽",
+                        text = "质变卡点 // 3★(180片)开4技能 · 6★专武质变 · 8★满芯片槽 · 升星自动抵扣同阶万能碎片",
                         style = MaterialTheme.typography.labelSmall,
                         color = BrassBright
                     )
@@ -608,7 +704,6 @@ fun HeroDetailOverlay(
                     }
                 }
 
-                // 4 Skills Breakdown
                 SectionHeader(title = "英雄技能与生产委任加成")
                 template.skills.forEach { sk ->
                     val unlocked = inst.owned && inst.star >= sk.unlockStar
@@ -632,14 +727,9 @@ fun HeroDetailOverlay(
                             )
                         }
                         Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = sk.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Parchment
-                        )
+                        Text(text = sk.description, style = MaterialTheme.typography.bodyMedium, color = Parchment)
                     }
                 }
-
                 Spacer(Modifier.height(10.dp))
             }
         }

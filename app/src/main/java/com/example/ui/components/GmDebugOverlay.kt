@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
@@ -71,6 +73,10 @@ fun GmDebugDialog(
     state: GameState,
     onDismiss: () -> Unit,
     onGrantResources: () -> Unit,
+    onGrantPullTickets100: () -> Unit,
+    onUnlockAll30Heroes: () -> Unit,
+    onAddAllEnemyKills: (Int) -> Unit,
+    onGrantUniversalShards200: () -> Unit,
     onSetServerDay: (Int) -> Unit,
     onTriggerStarPopup: () -> Unit,
     onResetSave: () -> Unit
@@ -82,7 +88,11 @@ fun GmDebugDialog(
             color = SteelPlate,
             border = BorderStroke(1.5.dp, CrtGreen)
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(
+                modifier = Modifier
+                    .padding(14.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -90,13 +100,13 @@ fun GmDebugDialog(
                 ) {
                     Column {
                         Text(
-                            text = "GM 策划调试终端 // COGITATOR",
+                            text = "GM 策划调试终端 // COGITATOR v2",
                             style = MaterialTheme.typography.titleSmall,
                             color = CrtGreen,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "开服节奏: Day ${state.serverDay} · 模拟累充: ¥${state.totalSimulatedSpendRmb}",
+                            text = "Day ${state.serverDay} · 抽券:${state.pullTickets} · 精粹:${state.warrantEssence} · 累充¥${state.totalSimulatedSpendRmb}",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -113,11 +123,12 @@ fun GmDebugDialog(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
 
                 CrtTerminalBox {
+                    val ownedCnt = state.heroes.values.count { it.owned }
                     Text(
-                        text = "> [STATUS] 机仆托管=${if (state.isAutoServitorActive) "ON" else "OFF"} | 关卡=S-${state.campaignStage} | 保底=${state.gachaPityCount}/30",
+                        text = "> [STATUS] 英雄 $ownedCnt/30 | 机仆=${if (state.isAutoServitorActive) "ON" else "OFF"} | 50抽保底=${state.gachaPityCount}/50",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen
                     )
@@ -126,23 +137,77 @@ fun GmDebugDialog(
                 Spacer(Modifier.height(10.dp))
 
                 Text(
-                    text = "1. 一键测试资源补给",
+                    text = "1. 核心资源 / 抽卡券 / 万能碎片测试包",
                     style = MaterialTheme.typography.labelMedium,
                     color = BrassBright
                 )
                 Spacer(Modifier.height(6.dp))
                 GothicActionButton(
-                    text = "+25K废铁 / +8K陶钢 / +12K虚空晶 / 全英雄+240片",
+                    text = "+25K铁 / +8K钢 / +12K晶 / +2K精粹 / 全英雄+120片",
                     onClick = onGrantResources,
                     isCrt = true,
                     testTag = "gm_grant_resources_button",
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GothicActionButton(
+                        text = "赠予 100 抽券",
+                        onClick = onGrantPullTickets100,
+                        isCrimson = true,
+                        testTag = "gm_grant_tickets_100",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "各色万能碎片 +200",
+                        onClick = onGrantUniversalShards200,
+                        testTag = "gm_grant_universal_200",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Text(
-                    text = "2. 开服商业化节奏模拟切换",
+                    text = "2. 30英雄图鉴 & 30敌人炫彩图鉴一键验证",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BrassBright
+                )
+                Spacer(Modifier.height(6.dp))
+                GothicActionButton(
+                    text = "全图鉴 30 英雄一键解锁（测试编队与金红大招）",
+                    onClick = onUnlockAll30Heroes,
+                    testTag = "gm_unlock_all_30_heroes",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GothicActionButton(
+                        text = "全30敌人击杀 +60",
+                        onClick = { onAddAllEnemyKills(60) },
+                        isCrt = true,
+                        testTag = "gm_kills_plus_60",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "全30敌人 +500 (炫彩)",
+                        onClick = { onAddAllEnemyKills(500) },
+                        isCrimson = true,
+                        testTag = "gm_kills_plus_500",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    text = "3. 开服商业化节奏切换",
                     style = MaterialTheme.typography.labelMedium,
                     color = BrassBright
                 )
@@ -174,10 +239,10 @@ fun GmDebugDialog(
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Text(
-                    text = "3. 触发事件 & 存档控制",
+                    text = "4. 触发弹窗 & 存档控制",
                     style = MaterialTheme.typography.labelMedium,
                     color = BrassBright
                 )
@@ -189,7 +254,6 @@ fun GmDebugDialog(
                     GothicActionButton(
                         text = "触发升星弹窗礼包",
                         onClick = onTriggerStarPopup,
-                        isCrimson = false,
                         testTag = "gm_trigger_popup_button",
                         modifier = Modifier.weight(1f)
                     )
@@ -211,7 +275,7 @@ fun GmDebugDialog(
                         .padding(6.dp)
                 ) {
                     Text(
-                        text = "提示：所有付费按钮均为【沙盒模拟支付】，不会产生任何真实扣费。",
+                        text = "提示：所有付费按钮均为【沙盒模拟支付】，不会产生真实扣费。",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen.copy(alpha = 0.8f)
                     )

@@ -702,7 +702,12 @@ private fun HeroGarrisonDialog(
     onAssign: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val ownedHeroes = HeroCatalog.heroes.filter { state.heroes[it.id]?.owned == true }
+    val ownedHeroes = HeroCatalog.heroes
+        .filter { state.heroes[it.id]?.owned == true }
+        .sortedWith(
+            compareByDescending<com.example.game.model.HeroTemplate> { it.preferredCabin == cabinType }
+                .thenByDescending { it.rarity.ordinal }
+        )
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -717,14 +722,19 @@ private fun HeroGarrisonDialog(
                     color = BrassBright
                 )
                 Text(
-                    text = "委任专精对应舱室的英雄可触发 100% 生产2技能倍率",
+                    text = "已优先置顶专精英雄（触发 100% 生产2技能倍率）",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(10.dp))
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ownedHeroes.forEach { template ->
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(ownedHeroes, key = { it.id }) { template ->
                         val inst = state.heroes[template.id]!!
                         val isMatch = template.preferredCabin == cabinType
                         val pct = if (isMatch) template.cabinBonusPerStarPct * inst.star
