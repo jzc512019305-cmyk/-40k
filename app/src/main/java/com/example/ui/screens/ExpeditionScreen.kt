@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.game.data.EnemiesData
+import com.example.game.data.EquipmentData
 import com.example.game.data.HeroCatalog
 import com.example.game.data.HeroesData
 import com.example.game.data.PlanetsData
@@ -71,7 +72,7 @@ import com.example.ui.components.CrtTerminalBox
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.GothicCard
 import com.example.ui.components.HeroPortraitStage
-import com.example.ui.components.ProceduralGothicHeroPortrait
+import com.example.ui.components.HeroPortraitThumb
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StarPipsRow
 import com.example.ui.components.WaxSealBadge
@@ -344,7 +345,8 @@ fun ExpeditionScreen(
         items(filteredHeroes, key = { it.id }) { template ->
             val inst = state.heroes[template.id] ?: HeroInstance(template.id, star = template.rarity.initialStar)
             val inSquad = template.id in state.squadSlots
-            val power = HeroCatalog.computeHeroPower(template, inst, bestiaryBonus)
+            val eqBonus = EquipmentData.computeHeroEquipBonuses(template.id, state.equipments)
+            val power = HeroCatalog.computeHeroPower(template, inst, bestiaryBonus, eqBonus)
             val uniAvail = state.universalShards[template.rarity] ?: 0
 
             HeroRosterRow(
@@ -475,26 +477,13 @@ private fun HeroRosterRow(
                     .background(ObsidianHull)
                     .border(1.5.dp, template.rarity.color, RoundedCornerShape(6.dp))
             ) {
-                when {
-                    !instance.customPortraitUri.isNullOrBlank() -> AsyncImage(
-                        model = instance.customPortraitUri,
-                        contentDescription = template.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    template.portraitDrawableRes != null -> Image(
-                        painter = painterResource(id = template.portraitDrawableRes),
-                        contentDescription = template.name,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.TopCenter,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    else -> ProceduralGothicHeroPortrait(
-                        template = template,
-                        haloAngle = 0f,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                HeroPortraitThumb(
+                    template = template,
+                    customPortraitUri = instance.customPortraitUri,
+                    haloAngle = 0f,
+                    shimmerPhase = 0.25f,
+                    modifier = Modifier.fillMaxSize()
+                )
                 if (!instance.owned) {
                     Box(
                         modifier = Modifier
@@ -569,6 +558,13 @@ fun HeroDetailOverlay(
     onStarUp: () -> Unit,
     onUpgradeWeapon: () -> Unit,
     onOneTapEquipGear: () -> Unit,
+    onOneTapEquipBest8: () -> Unit,
+    onOneTapUpgradeAll8: () -> Unit,
+    onOneTapDismantleLow: () -> Unit,
+    onEquipItem: (String) -> Unit,
+    onUnequipItem: (String) -> Unit,
+    onUpgradeEquipOne: (String) -> Unit,
+    onUpgradeEquipMax: (String) -> Unit,
     onCustomPortraitPicked: (String?) -> Unit,
     onClose: () -> Unit
 ) {
@@ -579,46 +575,96 @@ fun HeroDetailOverlay(
     val nextNeed = HeroCatalog.shardsNeededForNextStar(inst.star)
     val uniAvail = state.universalShards[template.rarity] ?: 0
     val bestiary = HeroCatalog.computeBestiaryGlobalBonus(state)
-    val power = HeroCatalog.computeHeroPower(template, inst, bestiary)
+    val eqBonuses = remember(state.equipments, heroId) {
+        EquipmentData.computeHeroEquipBonuses(heroId, state.equipments)
+    }
+    val power = HeroCatalog.computeHeroPower(template, inst, bestiary, eqBonuses)
+    val wornCount = remember(state.equipments, heroId) {
+        state.equipments.count { it.equippedHeroId == heroId }
+    }
+
+    var detailTab by remember { mutableStateOf(0) } // 0 = 英雄养成, 1 = 军械装配(8槽)
 
     Surface(modifier = Modifier.fillMaxSize(), color = ObsidianHull) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Upper 57%: Large Hero Portrait Stage
-            Box(
+            // Top Mode Switcher Bar: Back + 英雄养成 | 军械装配(8槽)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.57f)
+                    .background(ObsidianHull)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                HeroPortraitStage(
-                    template = template,
-                    instance = inst,
-                    showImportButton = true,
-                    onCustomPortraitPicked = onCustomPortraitPicked,
-                    modifier = Modifier.fillMaxSize()
-                )
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 10.dp, bottom = 58.dp)
+                        .size(40.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(ObsidianHull.copy(alpha = 0.8f))
+                        .background(IronPanel)
                         .border(1.dp, BrassGold, RoundedCornerShape(6.dp))
                         .testTag("hero_detail_back_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = BrassBright)
                 }
+                ClickableChip(
+                    label = "英雄养成 & 立绘",
+                    selected = detailTab == 0,
+                    accent = BrassBright,
+                    onClick = { detailTab = 0 },
+                    testTag = "hero_detail_tab_growth",
+                    modifier = Modifier.weight(1f)
+                )
+                ClickableChip(
+                    label = "✦ 军械装配 ($wornCount/8槽)",
+                    selected = detailTab == 1,
+                    accent = CrtGreen,
+                    onClick = { detailTab = 1 },
+                    testTag = "hero_detail_tab_armament",
+                    modifier = Modifier.weight(1f)
+                )
             }
 
-            // Lower 43%: Multi-dimensional Growth Panel
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            if (detailTab == 1) {
+                HeroArmamentPanel(
+                    template = template,
+                    instance = inst,
+                    state = state,
+                    heroPower = power,
+                    onOneTapEquipBest = onOneTapEquipBest8,
+                    onOneTapUpgradeAll8 = onOneTapUpgradeAll8,
+                    onOneTapDismantleLow = onOneTapDismantleLow,
+                    onEquipItem = onEquipItem,
+                    onUnequipItem = onUnequipItem,
+                    onUpgradeEquipOne = onUpgradeEquipOne,
+                    onUpgradeEquipMax = onUpgradeEquipMax,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                // Upper 55%: Large Hero Portrait Stage
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.55f)
+                ) {
+                    HeroPortraitStage(
+                        template = template,
+                        instance = inst,
+                        showImportButton = true,
+                        onCustomPortraitPicked = onCustomPortraitPicked,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Lower 45%: Multi-dimensional Growth Panel
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 GothicCard(borderColor = template.rarity.color) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -731,6 +777,7 @@ fun HeroDetailOverlay(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+            }
             }
         }
     }

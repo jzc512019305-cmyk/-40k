@@ -150,6 +150,7 @@ data class HeroTemplate(
     val weaponName: String,
     val skills: List<HeroSkill>,
     val pixelConfig: PixelUnitConfig,
+    val visual: HeroVisualSpec,
     val combatArchetype: HeroCombatArchetype = HeroCombatArchetype.STANDARD_MELEE,
     @DrawableRes val portraitDrawableRes: Int? = null
 )
@@ -297,7 +298,11 @@ data class FlashOfferPopup(
     val shardsReward: Int,
     val crystalsReward: Int,
     val priceRmb: Int,
-    val expiresAtMs: Long
+    val expiresAtMs: Long,
+    val triggerType: TemptationTriggerType = TemptationTriggerType.HERO_STAR_UP,
+    val rewardKind: TemptationRewardKind = TemptationRewardKind.HERO_SHARDS_PACK,
+    val rebateLabel: String = "限时 800% 返利",
+    val stonesReward: Long = 1500L
 )
 
 data class GachaPullItem(
@@ -329,6 +334,10 @@ data class GameState(
     val pullTickets: Int = 10,
     val geneSamples: Long = 120,
     val forgedOrangeGear: Int = 2,
+    val starforgeStones: Long = 1200,
+    val equipments: List<EquipmentItem> = emptyList(),
+    val equipGachaPity: Int = 0,
+    val customTemptressUri: String? = null,
     val morale: Int = 88,
     val universalShards: Map<HeroRarity, Int> = mapOf(
         HeroRarity.BLUE to 5,

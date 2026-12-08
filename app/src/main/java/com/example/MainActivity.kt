@@ -62,14 +62,15 @@ import com.example.game.model.GameTab
 import com.example.game.model.OfflineReport
 import com.example.game.viewmodel.GameViewModel
 import com.example.ui.components.CrtTerminalBox
-import com.example.ui.components.FlashOfferDialog
 import com.example.ui.components.GmDebugDialog
 import com.example.ui.components.GmFloatingGearButton
 import com.example.ui.components.GothicActionButton
+import com.example.ui.components.TemptationRechargeModal
 import com.example.ui.components.TopResourceHud
 import com.example.ui.components.WaxSealBadge
 import com.example.ui.screens.BestiaryOverlay
 import com.example.ui.screens.BridgeSalvageScreen
+import com.example.ui.screens.EquipGachaRevealDialog
 import com.example.ui.screens.ExpeditionScreen
 import com.example.ui.screens.GachaRevealOverlay
 import com.example.ui.screens.GeneSmelterDialog
@@ -115,19 +116,21 @@ fun StarWarrantApp(
     val showSmelter by viewModel.showSmelterDialog.collectAsStateWithLifecycle()
     val showGm by viewModel.showGmPanel.collectAsStateWithLifecycle()
     val gachaReveal by viewModel.gachaReveal.collectAsStateWithLifecycle()
+    val equipGachaReveal by viewModel.equipGachaReveal.collectAsStateWithLifecycle()
     val toastMsg by viewModel.toastMessage.collectAsStateWithLifecycle()
     val offlineReport by viewModel.offlineReport.collectAsStateWithLifecycle()
 
     val rates = remember(
         state.cabins,
         state.heroes,
+        state.equipments,
         state.morale,
         state.goldenAquilaSkinOwned,
         state.claimedBestiaryRewards
     ) {
         viewModel.computeProductionRates(state)
     }
-    val squadPower = remember(state.squadSlots, state.heroes, state.cabins, state.claimedBestiaryRewards) {
+    val squadPower = remember(state.squadSlots, state.heroes, state.equipments, state.cabins, state.claimedBestiaryRewards) {
         viewModel.computeSquadPower(state)
     }
     val activeAuras = remember(state.squadSlots) {
@@ -211,6 +214,8 @@ fun StarWarrantApp(
                             onBuyAutoServitor = viewModel::buyAutoServitorChipSandbox,
                             onRentAutoServitor = viewModel::rentAutoServitor3Min,
                             onGachaPull = viewModel::performGachaPull,
+                            onEquipGachaPull = viewModel::performEquipGachaPull,
+                            onTriggerLilithPack = viewModel::triggerLilithPack,
                             onOpenSmelter = { viewModel.toggleSmelter(true) },
                             onClaimBattlePass = viewModel::claimBattlePassStage
                         )
@@ -218,7 +223,7 @@ fun StarWarrantApp(
                 }
             }
 
-            // Full-Screen Hero Detail Stage Overlay (Upper 57% HeroPortraitStage)
+            // Full-Screen Hero Detail Stage + 8-Slot Armament Overlay
             selectedHeroId?.let { heroId ->
                 Box(
                     modifier = Modifier
@@ -231,6 +236,13 @@ fun StarWarrantApp(
                         onStarUp = { viewModel.starUpHero(heroId) },
                         onUpgradeWeapon = { viewModel.upgradeHeroWeapon(heroId) },
                         onOneTapEquipGear = { viewModel.oneTapEquipOrangeGear(heroId) },
+                        onOneTapEquipBest8 = { viewModel.oneTapEquipBest8(heroId) },
+                        onOneTapUpgradeAll8 = { viewModel.oneTapUpgradeAll8(heroId) },
+                        onOneTapDismantleLow = viewModel::oneTapDismantleLowEquipments,
+                        onEquipItem = { uid -> viewModel.equipItemToHero(heroId, uid) },
+                        onUnequipItem = viewModel::unequipItem,
+                        onUpgradeEquipOne = viewModel::upgradeEquipmentOne,
+                        onUpgradeEquipMax = viewModel::upgradeEquipmentMax,
                         onCustomPortraitPicked = { uri -> viewModel.updateHeroCustomPortrait(heroId, uri) },
                         onClose = viewModel::closeHeroDetail
                     )
@@ -332,7 +344,15 @@ fun StarWarrantApp(
         )
     }
 
-    // Collapsible GM Debugger Dialog (v2 with 100 Tickets, 30 Heroes, +60/+500 Kills, +200 Universal Shards)
+    // Equipment Gacha Reveal Dialog
+    equipGachaReveal?.let { eqReveal ->
+        EquipGachaRevealDialog(
+            reveal = eqReveal,
+            onDismiss = viewModel::dismissEquipGachaReveal
+        )
+    }
+
+    // Collapsible GM Debugger Dialog (v3 with Lilith, 8-Slot Prismatic Set, 30 Gear, Portrait JSON)
     if (showGm) {
         GmDebugDialog(
             state = state,
@@ -342,17 +362,24 @@ fun StarWarrantApp(
             onUnlockAll30Heroes = viewModel::gmUnlockAll30Heroes,
             onAddAllEnemyKills = viewModel::gmAddAllEnemyKills,
             onGrantUniversalShards200 = viewModel::gmGrantUniversalShards200,
+            onSummonLilithPopup = viewModel::gmSummonLilithPopup,
+            onGrantFullPrismatic8Set = viewModel::gmGrantFullPrismatic8Set,
+            onGrantRandom30Equipments = viewModel::gmGrantRandom30Equipments,
+            onImportPortraitMappingJson = viewModel::gmImportPortraitMappingJson,
+            onCustomTemptressPicked = viewModel::updateCustomTemptressUri,
             onSetServerDay = viewModel::gmSetServerDay,
             onTriggerStarPopup = viewModel::gmTriggerStarUpPopup,
             onResetSave = viewModel::gmResetSave
         )
     }
 
-    // Dynamic 15-Min Wax-Sealed Limited Offer Popup
+    // Slaanesh-Inspired Break-Out Temptation Recharge Modal (【靡音妖姬·莉莉丝】)
     state.activePopup?.let { popup ->
-        FlashOfferDialog(
+        TemptationRechargeModal(
             popup = popup,
             nowMs = state.nowMs,
+            customTemptressUri = state.customTemptressUri,
+            onCustomTemptressPicked = viewModel::updateCustomTemptressUri,
             onBuySandbox = viewModel::buyFlashOfferSandbox,
             onDismiss = viewModel::dismissActivePopup
         )

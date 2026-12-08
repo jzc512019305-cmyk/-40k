@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.game.data.EquipmentData
 import com.example.game.data.HeroCatalog
 import com.example.game.data.PlanetsData
 import com.example.game.model.EnemyFaction
@@ -113,6 +114,18 @@ private data class BattleUnit(
     val speed: Float,
     var energy: Float,
     var atkCooldown: Float,
+    var shield: Int = 0,
+    val critRate: Float = 0.18f,
+    val critDmgMult: Float = 1.6f,
+    val dodgeChance: Float = 0f,
+    val armorPen: Float = 0f,
+    val dmgReduction: Float = 0f,
+    val lifesteal: Float = 0f,
+    val skillDmgMult: Float = 1f,
+    val finalDmgMult: Float = 1f,
+    val regenPerSecPct: Float = 0f,
+    val trueDmgMaxHpPct: Float = 0f,
+    var regenAccumSec: Float = 0f,
     var hitFlashSec: Float = 0f,
     var lungeSec: Float = 0f,
     var hookedMark: Boolean = false
@@ -193,16 +206,28 @@ fun PixelBattleOverlay(
             (bestiary.critPct / 100.0).toFloat()
         val bestiaryAtkMult = 1f + (bestiary.atkPct / 100.0).toFloat()
 
+        // Pre-aggregate Team-wide Equipment Set & Banner Auras from active squad!
+        val squadHeroBonuses = state.squadSlots.filterNotNull().associateWith { hid ->
+            EquipmentData.computeHeroEquipBonuses(hid, state.equipments)
+        }
+        val teamBannerAtkPct = squadHeroBonuses.values.sumOf { it.teamAuraAtkPct.toDouble() }.toFloat()
+        val teamStartShieldPct = squadHeroBonuses.values.maxOfOrNull { it.teamStartShieldPct } ?: 0f
+        val teamFinalDmgBonus = squadHeroBonuses.values.maxOfOrNull { it.teamFinalDmgPct } ?: 0f
+
         // Allies: slots 0,1 front; 2,3,4 back
         val allyCoords = listOf(0.34f to 0.36f, 0.34f to 0.64f, 0.15f to 0.25f, 0.15f to 0.50f, 0.15f to 0.75f)
         state.squadSlots.forEachIndexed { idx, heroId ->
             if (heroId != null) {
                 val t = HeroCatalog.heroById[heroId] ?: return@forEachIndexed
                 val inst = state.heroes[heroId] ?: return@forEachIndexed
+                val eq = squadHeroBonuses[heroId] ?: EquipmentData.computeHeroEquipBonuses(heroId, state.equipments)
+
                 val powerFactor = 1f + (inst.star - 1) * 0.32f + inst.weaponLevel * 0.08f + inst.equippedOrangeGear * 0.16f
-                val maxHp = (t.baseHp * powerFactor * (1f + hpBonus)).toInt()
-                val atk = (t.baseAtk * powerFactor * bestiaryAtkMult).toInt()
-                val def = (t.baseDef * powerFactor * (1f + armorBonus)).toInt()
+                val maxHp = ((t.baseHp * powerFactor + eq.flatHp) * (1f + hpBonus + eq.hpPct / 100f)).toInt()
+                val atk = ((t.baseAtk * powerFactor + eq.flatAtk) * bestiaryAtkMult * (1f + (eq.atkPct + teamBannerAtkPct) / 100f)).toInt()
+                val def = ((t.baseDef * powerFactor + eq.flatDef) * (1f + armorBonus + eq.defPct / 100f)).toInt()
+                val startShield = eq.shieldValue + (maxHp * (teamStartShieldPct / 100f)).toInt()
+
                 units.add(
                     BattleUnit(
                         uid = "ally_$idx",
@@ -221,9 +246,20 @@ fun PixelBattleOverlay(
                         hp = maxHp,
                         atk = atk,
                         def = def,
-                        speed = t.baseSpeed * (1f + speedBonus),
-                        energy = initEnergy,
-                        atkCooldown = 0.45f + idx * 0.10f
+                        speed = t.baseSpeed * (1f + speedBonus + eq.speedPct / 100f),
+                        energy = (initEnergy + eq.initEnergy).coerceAtMost(100f),
+                        atkCooldown = 0.45f + idx * 0.10f,
+                        shield = startShield,
+                        critRate = (0.18f + critBonus + eq.critRatePct / 100f).coerceAtMost(0.95f),
+                        critDmgMult = 1.6f + eq.critDmgPct / 100f,
+                        dodgeChance = (eq.dodgePct / 100f).coerceAtMost(0.55f),
+                        armorPen = (eq.armorPenPct / 100f).coerceAtMost(0.85f),
+                        dmgReduction = (eq.dmgReductionPct / 100f).coerceAtMost(0.72f),
+                        lifesteal = eq.lifestealPct / 100f,
+                        skillDmgMult = 1f + eq.skillDmgPct / 100f,
+                        finalDmgMult = 1f + (eq.finalDmgPct + teamFinalDmgBonus) / 100f,
+                        regenPerSecPct = eq.regenPerSecPct,
+                        trueDmgMaxHpPct = eq.trueDmgMaxHpPct
                     )
                 )
             }
@@ -338,6 +374,17 @@ fun PixelBattleOverlay(
                     if (u.hitFlashSec > 0f) u.hitFlashSec = (u.hitFlashSec - dt).coerceAtLeast(0f)
                     if (u.lungeSec > 0f) u.lungeSec = (u.lungeSec - dt).coerceAtLeast(0f)
 
+                    // Iron Sanctuary 6-pc Set: 3% MaxHP/sec Regeneration!
+                    if (u.regenPerSecPct > 0f && u.hp < u.maxHp) {
+                        u.regenAccumSec += dt
+                        if (u.regenAccumSec >= 1.0f) {
+                            u.regenAccumSec -= 1.0f
+                            val regen = (u.maxHp * (u.regenPerSecPct / 100f)).toInt().coerceAtLeast(15)
+                            u.hp = (u.hp + regen).coerceAtMost(u.maxHp)
+                            dmgNums.add(BattleDamageNum("圣铸+$regen", u.x, u.y - 0.07f, android.graphics.Color.parseColor("#38FF7A"), 0.65f))
+                        }
+                    }
+
                     u.atkCooldown -= dt * u.speed
                     if (u.atkCooldown <= 0f) {
                         u.atkCooldown = 1.12f
@@ -404,12 +451,28 @@ fun PixelBattleOverlay(
                         val affected = if (isAoeUlt) targets.take(3) else listOf(primaryTarget)
 
                         affected.forEach { target ->
+                            // Dodge check from Legs equipment
+                            if (target.dodgeChance > 0f && Random.nextFloat() < target.dodgeChance) {
+                                dmgNums.add(BattleDamageNum("闪避!", target.x, target.y - 0.06f, android.graphics.Color.parseColor("#66E3FF"), 0.7f))
+                                return@forEach
+                            }
                             val isTrueDmg = u.heroId == "valdor"
                             val meltaBonus = if (u.archetype == HeroCombatArchetype.PERCENT_MELTA) (target.maxHp * 0.11f) else 0f
-                            val mult = (if (isUlt) 2.35f else 1.0f) * (if (target.hookedMark) 1.38f else 1.0f)
-                            val crit = Random.nextFloat() < (0.18f + (if (u.isAlly) critBonus else 0.05f))
-                            val defenseMit = if (isTrueDmg) 0f else target.def * 0.34f
-                            val rawDmg = (((u.atk * mult - defenseMit).coerceAtLeast(u.atk * 0.30f) + meltaBonus) * (if (crit) 1.6f else 1f)).toInt()
+                            val bloodSetTrueDmg = if (u.trueDmgMaxHpPct > 0f) (target.maxHp * (u.trueDmgMaxHpPct / 100f)) else 0f
+                            val mult = (if (isUlt) 2.35f * u.skillDmgMult else 1.0f) * (if (target.hookedMark) 1.38f else 1.0f)
+                            val crit = Random.nextFloat() < (if (u.isAlly) u.critRate else 0.14f)
+                            val effectiveDef = if (isTrueDmg) 0f else target.def * (1f - u.armorPen) * 0.34f
+                            val baseAfterDef = (u.atk * mult - effectiveDef).coerceAtLeast(u.atk * 0.30f)
+                            val scaled = ((baseAfterDef + meltaBonus) * (if (crit) u.critDmgMult else 1f) * u.finalDmgMult)
+                            val mitigated = scaled * (1f - target.dmgReduction)
+                            var rawDmg = (mitigated + bloodSetTrueDmg).toInt().coerceAtLeast(1)
+
+                            // Void Force-Field Shield & Iron Sanctuary 8pc Team Shield Absorption
+                            if (target.shield > 0) {
+                                val absorbed = minOf(target.shield, rawDmg)
+                                target.shield -= absorbed
+                                rawDmg -= absorbed
+                            }
 
                             target.hp = (target.hp - rawDmg).coerceAtLeast(0)
                             target.hitFlashSec = 0.16f
@@ -420,9 +483,11 @@ fun PixelBattleOverlay(
                                 killedEnemyIds.add(target.enemyId)
                             }
 
-                            // Lifesteal for Lanbo / Blood Fury enemies
-                            if ((u.archetype == HeroCombatArchetype.LIFESTEAL_CARRY || u.enemyFaction == EnemyFaction.BLOOD_FURY) && rawDmg > 0) {
-                                val vamp = (rawDmg * 0.25f).toInt().coerceAtLeast(15)
+                            // Lifesteal from Blood Carnage Set / Affixes / Lanbo / Blood Fury
+                            val totalVampRate = u.lifesteal +
+                                (if (u.archetype == HeroCombatArchetype.LIFESTEAL_CARRY || u.enemyFaction == EnemyFaction.BLOOD_FURY) 0.25f else 0f)
+                            if (totalVampRate > 0f && rawDmg > 0) {
+                                val vamp = (rawDmg * totalVampRate).toInt().coerceAtLeast(15)
                                 u.hp = (u.hp + vamp).coerceAtMost(u.maxHp)
                                 dmgNums.add(BattleDamageNum("+$vamp", u.x, u.y - 0.08f, android.graphics.Color.parseColor("#38FF7A"), 0.65f))
                             }

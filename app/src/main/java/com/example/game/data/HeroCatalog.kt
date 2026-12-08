@@ -5,6 +5,7 @@ import com.example.game.model.BestiarySealTier
 import com.example.game.model.CabinState
 import com.example.game.model.CabinType
 import com.example.game.model.GameState
+import com.example.game.model.HeroEquipBonuses
 import com.example.game.model.HeroInstance
 import com.example.game.model.HeroRarity
 import com.example.game.model.HeroTemplate
@@ -15,7 +16,6 @@ object HeroCatalog {
     val heroes: List<HeroTemplate> get() = HeroesData.allHeroes
     val heroById: Map<String, HeroTemplate> get() = HeroesData.byId
 
-    // Steep 1->10 star shard thresholds (3★ = 180 shards milestone, 6★ weapon, 8★ full chip slots)
     val starShardCost: Map<Int, Int> = mapOf(
         1 to 30,
         2 to 180,
@@ -59,7 +59,8 @@ object HeroCatalog {
     fun computeHeroPower(
         template: HeroTemplate,
         instance: HeroInstance,
-        bestiaryBonus: BestiaryGlobalBonus? = null
+        bestiaryBonus: BestiaryGlobalBonus? = null,
+        equipBonuses: HeroEquipBonuses? = null
     ): Int {
         if (!instance.owned) return 0
         val starMult = 1.0 + (instance.star - 1) * 0.34 +
@@ -74,12 +75,16 @@ object HeroCatalog {
             HeroRarity.RED -> 1.85
         }
         val weaponBonus = instance.weaponLevel * 180 + (if (instance.weaponUnlocked) 650 else 0)
-        val gearBonus = instance.equippedOrangeGear * 420
+        val legacyGearBonus = instance.equippedOrangeGear * 420
+        val equipPctMult = if (equipBonuses != null) {
+            1.0 + (equipBonuses.atkPct + equipBonuses.hpPct + equipBonuses.defPct + equipBonuses.critRatePct + equipBonuses.finalDmgPct) / 220.0
+        } else 1.0
+        val equipFlatScore = equipBonuses?.equipPowerScore ?: 0
         val bestiaryMult = if (bestiaryBonus != null) {
             1.0 + (bestiaryBonus.atkPct + bestiaryBonus.hpPct + bestiaryBonus.critPct) / 160.0
         } else 1.0
         val baseScore = template.baseAtk * 4 + template.baseHp / 4 + template.baseDef * 5
-        return ((baseScore * starMult * rarityMult + weaponBonus + gearBonus) * bestiaryMult).toInt()
+        return (((baseScore * starMult * rarityMult * equipPctMult) + weaponBonus + legacyGearBonus + equipFlatScore) * bestiaryMult).toInt()
     }
 
     fun initialSectorNodes(): List<SectorNode> = listOf(
@@ -128,6 +133,8 @@ object HeroCatalog {
             heroes = initialHeroes,
             cabins = initialCabins,
             squadSlots = listOf("gore", "buck", "vera", "omega", "cole"),
+            equipments = EquipmentData.createStarterEquipments(),
+            starforgeStones = 1800,
             selectedPlanetId = "p_ork_junk",
             planetStages = PlanetsData.defaultPlanetStages(),
             enemyKills = initialKills,

@@ -402,10 +402,11 @@ fun ClickableChip(
     selected: Boolean,
     accent: Color = BrassGold,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     testTag: String = ""
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(4.dp))
             .background(if (selected) accent.copy(alpha = 0.22f) else IronPanel)
             .border(

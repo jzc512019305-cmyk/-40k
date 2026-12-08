@@ -4,12 +4,18 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.game.data.EnemiesData
+import com.example.game.data.EquipmentData
 import com.example.game.data.GameRepository
 import com.example.game.data.HeroCatalog
 import com.example.game.data.HeroesData
 import com.example.game.data.PlanetsData
 import com.example.game.model.BestiarySealTier
 import com.example.game.model.CabinType
+import com.example.game.model.EquipGachaRevealState
+import com.example.game.model.EquipRarity
+import com.example.game.model.EquipSet
+import com.example.game.model.EquipSlot
+import com.example.game.model.EquipmentItem
 import com.example.game.model.Faction
 import com.example.game.model.FlashOfferPopup
 import com.example.game.model.GachaPullItem
@@ -20,6 +26,9 @@ import com.example.game.model.HeroInstance
 import com.example.game.model.HeroRarity
 import com.example.game.model.OfflineReport
 import com.example.game.model.PlanetDropSpecialty
+import com.example.game.model.TemptationRewardKind
+import com.example.game.model.TemptationTriggerType
+import org.json.JSONObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +80,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _gachaReveal = MutableStateFlow<GachaRevealState?>(null)
     val gachaReveal: StateFlow<GachaRevealState?> = _gachaReveal.asStateFlow()
+
+    private val _equipGachaReveal = MutableStateFlow<EquipGachaRevealState?>(null)
+    val equipGachaReveal: StateFlow<EquipGachaRevealState?> = _equipGachaReveal.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -143,6 +155,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleSmelter(show: Boolean) { _showSmelterDialog.value = show }
     fun toggleGmPanel(show: Boolean) { _showGmPanel.value = show }
     fun dismissGachaReveal() { _gachaReveal.value = null }
+    fun dismissEquipGachaReveal() { _equipGachaReveal.value = null }
     fun dismissOfflineReport() { _offlineReport.value = null }
     fun dismissActivePopup() { _state.update { it.copy(activePopup = null) } }
     fun clearToast() { _toastMessage.value = null }
@@ -171,7 +184,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val heroInst = state.heroes[assignedId]?.takeIf { it.owned } ?: return 0
         val template = HeroCatalog.heroById[assignedId] ?: return 0
         val basePct = template.cabinBonusPerStarPct * heroInst.star
-        return if (template.preferredCabin == cabinType) basePct else (basePct * 0.45f).roundToInt()
+        val corePct = if (template.preferredCabin == cabinType) basePct else (basePct * 0.45f).roundToInt()
+        // Machine Overdrive 6-pc Set Bonus: +50% cabin production speed!
+        val eqBonus = EquipmentData.computeHeroEquipBonuses(assignedId, state.equipments)
+        return corePct + eqBonus.cabinProdBonusPct.toInt()
     }
 
     fun computeProductionRates(state: GameState): ProductionRates {
@@ -183,6 +199,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         val bestiary = HeroCatalog.computeBestiaryGlobalBonus(state)
         val bestiarySalvageMult = 1.0 + bestiary.salvagePct / 100.0
+        val celestial8Mult = if (EquipmentData.hasAnyCelestial8Set(state.equipments)) 2.0 else 1.0
         val skinMult = if (state.goldenAquilaSkinOwned) 1.35 else 1.0
         val sanctumHeroMult = 1.0 + computeCabinBonusPct(state, CabinType.BRIDGE_SANCTUM) / 100.0
         val foundryHeroMult = if (state.cabins[CabinType.GEAR_FOUNDRY]?.assignedHeroId == "cawlton") {
@@ -190,7 +207,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         } else 1.0
         val starchHeroMult = 1.0 + computeCabinBonusPct(state, CabinType.STARCH_BAY) / 100.0
         val moraleMult = (0.75 + (state.morale / 200.0)) * (1.0 + (starchLvl - 1) * 0.06)
-        val globalMult = skinMult * bestiarySalvageMult * sanctumHeroMult * foundryHeroMult *
+        val globalMult = skinMult * celestial8Mult * bestiarySalvageMult * sanctumHeroMult * foundryHeroMult *
             (1.0 + (sanctumLvl - 1) * 0.08) * moraleMult * (1.0 + (starchHeroMult - 1.0) * 0.5)
 
         val tractorBonus = 1.0 + computeCabinBonusPct(state, CabinType.TRACTOR_ARRAY) / 100.0
@@ -214,8 +231,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val tractorLvl = s.cabins[CabinType.TRACTOR_ARRAY]?.level ?: 1
         val bestiary = HeroCatalog.computeBestiaryGlobalBonus(s)
         val skinMult = if (s.goldenAquilaSkinOwned) 1.35 else 1.0
+        val celestial8Mult = if (EquipmentData.hasAnyCelestial8Set(s.equipments)) 2.0 else 1.0
         val heroMult = 1.0 + computeCabinBonusPct(s, CabinType.TRACTOR_ARRAY) / 100.0
-        val totalMult = skinMult * heroMult * (1.0 + bestiary.salvagePct / 100.0) *
+        val totalMult = skinMult * celestial8Mult * heroMult * (1.0 + bestiary.salvagePct / 100.0) *
             (1.0 + (tractorLvl - 1) * 0.15) * (if (isAuto) 1.15 else 1.0)
 
         var label = ""
@@ -330,7 +348,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val rawPower = state.squadSlots.filterNotNull().sumOf { id ->
             val t = HeroCatalog.heroById[id] ?: return@sumOf 0
             val inst = state.heroes[id] ?: return@sumOf 0
-            HeroCatalog.computeHeroPower(t, inst, bestiary)
+            val eq = EquipmentData.computeHeroEquipBonuses(id, state.equipments)
+            HeroCatalog.computeHeroPower(t, inst, bestiary, eq)
         }
         val auras = computeActiveAuras(state)
         val auraMult = 1.0 + auras.sumOf { if (it.tier >= 2) 0.16 else 0.08 }
@@ -553,6 +572,316 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         persistAsync()
     }
 
+    fun updateCustomTemptressUri(uriString: String?) {
+        _state.update { it.copy(customTemptressUri = uriString) }
+        showToast(if (uriString != null) "已替换【靡音妖姬·莉莉丝】高清本地立绘！" else "已恢复默认莉莉丝立绘")
+        persistAsync()
+    }
+
+    // --- 8-Slot x 7-Rarity x 4-Set Equipment Management ---
+
+    fun equipItemToHero(heroId: String, equipUid: String) {
+        val st = _state.value
+        val target = st.equipments.find { it.uid == equipUid } ?: return
+        _state.update { cur ->
+            val updated = cur.equipments.map { eq ->
+                when {
+                    eq.uid == equipUid -> eq.copy(equippedHeroId = heroId)
+                    eq.equippedHeroId == heroId && eq.slot == target.slot -> eq.copy(equippedHeroId = null)
+                    else -> eq
+                }
+            }
+            cur.copy(equipments = updated)
+        }
+        showToast("已穿戴【${target.name}】(+${target.level})，战力实时刷新！")
+        persistAsync()
+    }
+
+    fun unequipItem(equipUid: String) {
+        _state.update { cur ->
+            cur.copy(equipments = cur.equipments.map { if (it.uid == equipUid) it.copy(equippedHeroId = null) else it })
+        }
+        showToast("已卸下该装备至军械库")
+        persistAsync()
+    }
+
+    fun upgradeEquipmentOne(equipUid: String) {
+        val st = _state.value
+        val eq = st.equipments.find { it.uid == equipUid } ?: return
+        if (eq.level >= eq.rarity.maxLevel) {
+            showToast("该装备已达最高等级 Lv.${eq.rarity.maxLevel}！")
+            return
+        }
+        val cost = EquipmentData.upgradeCostStones(eq.rarity, eq.level)
+        if (st.starforgeStones < cost) {
+            showToast("星铸强化石不足（需 $cost 石，当前 ${st.starforgeStones}）")
+            if (st.activePopup == null) triggerResourceShortagePopup("强化石不足触发")
+            return
+        }
+        val oldScore = EquipmentData.itemPowerScore(eq)
+        val upgraded = eq.copy(level = eq.level + 1)
+        val newScore = EquipmentData.itemPowerScore(upgraded)
+        _state.update { cur ->
+            cur.copy(
+                starforgeStones = cur.starforgeStones - cost,
+                equipments = cur.equipments.map { if (it.uid == equipUid) upgraded else it }
+            )
+        }
+        showToast("✦【${eq.name}】强化至 +${upgraded.level}！战力暴涨 +${newScore - oldScore}")
+        persistAsync()
+    }
+
+    fun upgradeEquipmentMax(equipUid: String) {
+        val st = _state.value
+        val eq = st.equipments.find { it.uid == equipUid } ?: return
+        if (eq.level >= eq.rarity.maxLevel) {
+            showToast("已达当前品级最高等级 Lv.${eq.rarity.maxLevel}")
+            return
+        }
+        var stones = st.starforgeStones
+        var curLv = eq.level
+        while (curLv < eq.rarity.maxLevel) {
+            val c = EquipmentData.upgradeCostStones(eq.rarity, curLv)
+            if (stones < c) break
+            stones -= c
+            curLv++
+        }
+        val gained = curLv - eq.level
+        if (gained == 0) {
+            showToast("星铸强化石不足，无法继续一键升级！")
+            if (st.activePopup == null) triggerResourceShortagePopup("强化石不足触发")
+            return
+        }
+        val oldScore = EquipmentData.itemPowerScore(eq)
+        val upgraded = eq.copy(level = curLv)
+        val delta = EquipmentData.itemPowerScore(upgraded) - oldScore
+        _state.update { cur ->
+            cur.copy(
+                starforgeStones = stones,
+                equipments = cur.equipments.map { if (it.uid == equipUid) upgraded else it }
+            )
+        }
+        showToast("⚡ 一键连升 +$gained 级（Lv.$curLv）！战力飙升 +$delta！")
+        persistAsync()
+    }
+
+    fun oneTapEquipBest8(heroId: String) {
+        val st = _state.value
+        val list = st.equipments.toMutableList()
+        var changed = 0
+
+        EquipSlot.entries.forEach { slot ->
+            val current = list.find { it.equippedHeroId == heroId && it.slot == slot }
+            val currentScore = current?.let { EquipmentData.itemPowerScore(it) } ?: -1
+            val bestIdle = list
+                .filter { it.slot == slot && it.equippedHeroId == null }
+                .maxByOrNull { EquipmentData.itemPowerScore(it) }
+            if (bestIdle != null && EquipmentData.itemPowerScore(bestIdle) > currentScore) {
+                if (current != null) {
+                    val idxCur = list.indexOfFirst { it.uid == current.uid }
+                    if (idxCur >= 0) list[idxCur] = current.copy(equippedHeroId = null)
+                }
+                val idxBest = list.indexOfFirst { it.uid == bestIdle.uid }
+                if (idxBest >= 0) list[idxBest] = bestIdle.copy(equippedHeroId = heroId)
+                changed++
+            }
+        }
+        if (changed == 0) {
+            showToast("当前 8 槽已穿戴军械库中最强闲置装备！")
+            return
+        }
+        _state.update { it.copy(equipments = list) }
+        showToast("✦ 一键穿戴最强生效！更换 $changed 个装备槽，套装与战力已刷新！")
+        persistAsync()
+    }
+
+    fun oneTapUpgradeAll8(heroId: String) {
+        val st = _state.value
+        val wornIndices = st.equipments.indices.filter { st.equipments[it].equippedHeroId == heroId }
+        if (wornIndices.isEmpty()) {
+            showToast("该英雄尚未穿戴装备，请先【一键穿戴最强】！")
+            return
+        }
+        val list = st.equipments.toMutableList()
+        var stones = st.starforgeStones
+        val oldTotal = wornIndices.sumOf { EquipmentData.itemPowerScore(list[it]) }
+        var totalUpgrades = 0
+
+        // Round-robin upgrade all 8 worn slots fairly until stones run out or all hit max level
+        var progressed = true
+        while (progressed && totalUpgrades < 480) {
+            progressed = false
+            for (idx in wornIndices) {
+                val eq = list[idx]
+                if (eq.level < eq.rarity.maxLevel) {
+                    val c = EquipmentData.upgradeCostStones(eq.rarity, eq.level)
+                    if (stones >= c) {
+                        stones -= c
+                        list[idx] = eq.copy(level = eq.level + 1)
+                        totalUpgrades++
+                        progressed = true
+                    }
+                }
+            }
+        }
+        if (totalUpgrades == 0) {
+            showToast("星铸强化石不足或全身 8 槽均已满级！")
+            return
+        }
+        val newTotal = wornIndices.sumOf { EquipmentData.itemPowerScore(list[it]) }
+        _state.update { it.copy(starforgeStones = stones, equipments = list) }
+        showToast("⚡ 全身 8 槽一键强化共 +$totalUpgrades 级！总战力暴涨 +${newTotal - oldTotal}！")
+        persistAsync()
+    }
+
+    fun oneTapDismantleLowEquipments() {
+        val st = _state.value
+        val toDismantle = st.equipments.filter {
+            it.equippedHeroId == null && it.rarity.ordinal < EquipRarity.PURPLE.ordinal
+        }
+        if (toDismantle.isEmpty()) {
+            showToast("军械库中没有多余的紫品以下闲置装备")
+            return
+        }
+        val stonesGain = toDismantle.sumOf { it.rarity.dismantleStones + (it.level - 1) * 8L }
+        val dismantleIds = toDismantle.map { it.uid }.toSet()
+        _state.update { cur ->
+            cur.copy(
+                starforgeStones = cur.starforgeStones + stonesGain,
+                equipments = cur.equipments.filterNot { it.uid in dismantleIds }
+            )
+        }
+        showToast("分解 ${toDismantle.size} 件白/绿/蓝多余装备 → 星铸强化石 +$stonesGain！")
+        persistAsync()
+    }
+
+    fun performEquipGachaPull(count: Int) {
+        val st = _state.value
+        val cost = if (count == 10) 1600L else 180L
+        if (st.voidCrystals < cost) {
+            showToast("虚空晶不足（需 $cost 晶）")
+            if (st.activePopup == null) triggerResourceShortagePopup("军械圣殿抽卡晶石不足")
+            return
+        }
+        var pity = st.equipGachaPity
+        val pulled = mutableListOf<EquipmentItem>()
+        for (i in 0 until count) {
+            pity++
+            val hit30Pity = pity >= 30
+            val need10Purple = (count == 10 && i == 9 && pulled.none { it.rarity.ordinal >= EquipRarity.PURPLE.ordinal })
+            val rarity = when {
+                hit30Pity -> {
+                    pity = 0
+                    if (Random.nextFloat() < 0.22f) EquipRarity.PRISMATIC else EquipRarity.RED
+                }
+                need10Purple -> EquipRarity.PURPLE
+                else -> {
+                    val roll = Random.nextFloat() * 100f
+                    when {
+                        roll < 0.8f -> { pity = 0; EquipRarity.PRISMATIC }
+                        roll < 3.5f -> { pity = 0; EquipRarity.RED }
+                        roll < 10.0f -> EquipRarity.ORANGE
+                        roll < 24.0f -> EquipRarity.PURPLE
+                        roll < 44.0f -> EquipRarity.BLUE
+                        roll < 72.0f -> EquipRarity.GREEN
+                        else -> EquipRarity.WHITE
+                    }
+                }
+            }
+            pulled.add(EquipmentData.generateEquipment(rarity = rarity))
+        }
+        val best = pulled.maxByOrNull { it.rarity.ordinal * 10000 + EquipmentData.itemPowerScore(it) } ?: pulled.first()
+        _state.update { cur ->
+            cur.copy(
+                voidCrystals = cur.voidCrystals - cost,
+                equipGachaPity = pity,
+                equipments = cur.equipments + pulled
+            )
+        }
+        _equipGachaReveal.value = EquipGachaRevealState(pulled, best)
+        persistAsync()
+    }
+
+    fun triggerLilithPack(kind: TemptationRewardKind) {
+        val popup = when (kind) {
+            TemptationRewardKind.PURPLE_SET_PACK -> buildFlashOffer(
+                id = "lilith_purple_${System.currentTimeMillis()}",
+                title = "极乐秘匣 · 首充紫装四件套",
+                subtitle = "莉莉丝亲手为您准备的开荒史诗四件套，瞬间激活 4 件套装特效！",
+                triggerReason = "军械圣殿·首充紫装套",
+                heroId = "gore",
+                shardsReward = 0,
+                crystalsReward = 680,
+                priceRmb = 6,
+                triggerType = TemptationTriggerType.ARMAMENT_PACK,
+                rewardKind = TemptationRewardKind.PURPLE_SET_PACK,
+                rebateLabel = "限时 1200% 返利",
+                stonesReward = 1500L
+            )
+            TemptationRewardKind.ORANGE_SELECT_PACK -> buildFlashOffer(
+                id = "lilith_orange_${System.currentTimeMillis()}",
+                title = "秘境私藏 · 传说橙装四件套箱",
+                subtitle = "高阶传说橙装四件齐发，解锁血刃狂屠暴击与吸血质变！",
+                triggerReason = "军械圣殿·68元橙装自选",
+                heroId = "lanbo",
+                shardsReward = 0,
+                crystalsReward = 1980,
+                priceRmb = 68,
+                triggerType = TemptationTriggerType.ARMAMENT_PACK,
+                rewardKind = TemptationRewardKind.ORANGE_SELECT_PACK,
+                rebateLabel = "限时 900% 返利",
+                stonesReward = 6000L
+            )
+            TemptationRewardKind.PRISMATIC_WEAPON_PACK -> buildFlashOffer(
+                id = "lilith_prismatic_328_${System.currentTimeMillis()}",
+                title = "苍穹至尊 · 炫彩神兵秘宝匣",
+                subtitle = "25倍基础倍率【炫彩·苍穹至尊武器】+ 超凡红旗 + 2万星铸强化石！",
+                triggerReason = "军械圣殿·328元炫彩武器箱",
+                heroId = "valdor",
+                shardsReward = 0,
+                crystalsReward = 6480,
+                priceRmb = 328,
+                triggerType = TemptationTriggerType.ARMAMENT_PACK,
+                rewardKind = TemptationRewardKind.PRISMATIC_WEAPON_PACK,
+                rebateLabel = "限时 800% 至臻返利",
+                stonesReward = 20000L
+            )
+            else -> buildFlashOffer(
+                id = "lilith_forbidden_${System.currentTimeMillis()}",
+                title = "禁忌炫彩装备特惠 · 莉莉丝的秘密恩赐",
+                subtitle = "1件至臻炫彩神装 + 1件超凡红装 + 12,000 星铸强化石，只为您敞开！",
+                triggerReason = "商敕补给·禁忌炫彩特惠",
+                heroId = "cassius",
+                shardsReward = 0,
+                crystalsReward = 3280,
+                priceRmb = 198,
+                triggerType = TemptationTriggerType.ARMAMENT_PACK,
+                rewardKind = TemptationRewardKind.FORBIDDEN_PRISMATIC_DEAL,
+                rebateLabel = "限时 800% 返利",
+                stonesReward = 12000L
+            )
+        }
+        _state.update { it.copy(activePopup = popup) }
+    }
+
+    private fun triggerResourceShortagePopup(reason: String) {
+        val popup = buildFlashOffer(
+            id = "lilith_shortage_${System.currentTimeMillis() / 60000}",
+            title = "极乐商会 · 急需补给与炫彩特惠",
+            subtitle = "莉莉丝为您备妥海量星铸强化石、虚空晶与禁忌高阶装备！",
+            triggerReason = reason,
+            heroId = "tielong",
+            shardsReward = 60,
+            crystalsReward = 2480,
+            priceRmb = 68,
+            triggerType = TemptationTriggerType.RESOURCE_SHORTAGE,
+            rewardKind = TemptationRewardKind.FORBIDDEN_PRISMATIC_DEAL,
+            rebateLabel = "限时 800% 返利",
+            stonesReward = 8000L
+        )
+        _state.update { it.copy(activePopup = popup) }
+    }
+
     // --- Gene Smelter (5-Tier Smelting -> Warrant Essence -> Universal Shards) ---
 
     fun smeltAllExcessByRarity(rarity: HeroRarity) {
@@ -671,6 +1000,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
             val dropHero = HeroesData.allHeroes.filter { it.rarity != HeroRarity.RED }.random()
             val dropShards = if (isBoss) 15 else 8
+            val dropStones = ((110L + pStage * 24L) * bossMult).toLong()
+            val dropGearRarity = when {
+                isBoss && pStage >= 10 -> EquipRarity.ORANGE
+                isBoss -> EquipRarity.PURPLE
+                Random.nextFloat() < 0.35f -> EquipRarity.BLUE
+                else -> EquipRarity.GREEN
+            }
+            val droppedGear = EquipmentData.generateEquipment(rarity = dropGearRarity)
 
             _state.update { cur ->
                 val updatedHeroes = cur.heroes.toMutableMap()
@@ -690,23 +1027,29 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     pullTickets = cur.pullTickets + rewardTickets,
                     geneSamples = cur.geneSamples + rewardGenes,
                     forgedOrangeGear = cur.forgedOrangeGear + rewardOrangeGear,
+                    starforgeStones = cur.starforgeStones + dropStones,
+                    equipments = cur.equipments + droppedGear,
                     heroes = updatedHeroes
                 )
             }
             val bossTag = if (isBoss) "【首领BOSS讨伐成功】" else ""
-            showToast("$bossTag${planet.name} 第${pStage}关告破！晶+$rewardCrystals / 精粹+$rewardEssence / 图鉴击杀+${killedEnemyIds.size}")
+            showToast("$bossTag${planet.name} 第${pStage}关告破！晶+$rewardCrystals / 强化石+$dropStones / 获【${droppedGear.name}】")
         } else {
             val targetHeroId = if (st.serverDay >= 8) "lanbo" else if (st.serverDay >= 6) "cassius" else "tielong"
             val targetName = HeroCatalog.heroById[targetHeroId]?.name ?: "星界重锤·铁龙"
             val popup = buildFlashOffer(
                 id = "defeat_${planet.id}_${pStage}_${System.currentTimeMillis() / 60000}",
-                title = "绝境援敕·战团破局特惠",
-                subtitle = "【${planet.name} 第${pStage}关】遭遇强敌阻击！即刻补强【$targetName】横扫敌阵",
+                title = "靡音密匣 · 绝境破局禁忌神装",
+                subtitle = "【${planet.name} 第${pStage}关】遭遇强敌阻击！莉莉丝奉上【$targetName】与高阶神装",
                 triggerReason = "推图战败卡关触发",
                 heroId = targetHeroId,
                 shardsReward = 260,
                 crystalsReward = 3280,
-                priceRmb = 328
+                priceRmb = 198,
+                triggerType = TemptationTriggerType.STAGE_DEFEAT,
+                rewardKind = TemptationRewardKind.FORBIDDEN_PRISMATIC_DEAL,
+                rebateLabel = "限时 800% 返利",
+                stonesReward = 10000L
             )
             _state.update { cur ->
                 cur.copy(
@@ -714,7 +1057,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     activePopup = popup
                 )
             }
-            showToast("远征受挫（已计入图鉴击杀 ${killedEnemyIds.size} 只），触发火漆破局礼包！")
+            showToast("远征受挫（已计入图鉴击杀 ${killedEnemyIds.size} 只），莉莉丝现身奉上破局密匣！")
         }
         persistAsync()
     }
@@ -952,23 +1295,54 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val popup = _state.value.activePopup ?: return
         val heroName = HeroCatalog.heroById[popup.heroId]?.name ?: "英雄"
         val t = HeroCatalog.heroById[popup.heroId]
+        val newEquipments = when (popup.rewardKind) {
+            TemptationRewardKind.PURPLE_SET_PACK -> listOf(
+                EquipmentData.generateEquipment(EquipSlot.HEAD, EquipRarity.PURPLE, EquipSet.IRON_SANCTUARY),
+                EquipmentData.generateEquipment(EquipSlot.CHEST, EquipRarity.PURPLE, EquipSet.IRON_SANCTUARY),
+                EquipmentData.generateEquipment(EquipSlot.HANDS, EquipRarity.PURPLE, EquipSet.IRON_SANCTUARY),
+                EquipmentData.generateEquipment(EquipSlot.LEGS, EquipRarity.PURPLE, EquipSet.IRON_SANCTUARY)
+            )
+            TemptationRewardKind.ORANGE_SELECT_PACK -> listOf(
+                EquipmentData.generateEquipment(EquipSlot.WEAPON, EquipRarity.ORANGE, EquipSet.BLOOD_CARNAGE),
+                EquipmentData.generateEquipment(EquipSlot.HANDS, EquipRarity.ORANGE, EquipSet.BLOOD_CARNAGE),
+                EquipmentData.generateEquipment(EquipSlot.CLOAK, EquipRarity.ORANGE, EquipSet.BLOOD_CARNAGE),
+                EquipmentData.generateEquipment(EquipSlot.ARMOR, EquipRarity.ORANGE, EquipSet.BLOOD_CARNAGE)
+            )
+            TemptationRewardKind.PRISMATIC_WEAPON_PACK -> listOf(
+                EquipmentData.generateEquipment(EquipSlot.WEAPON, EquipRarity.PRISMATIC, EquipSet.CELESTIAL_PRISM, level = 10),
+                EquipmentData.generateEquipment(EquipSlot.BANNER, EquipRarity.RED, EquipSet.CELESTIAL_PRISM, level = 8)
+            )
+            TemptationRewardKind.FORBIDDEN_PRISMATIC_DEAL -> listOf(
+                EquipmentData.generateEquipment(rarity = EquipRarity.PRISMATIC, forcedSet = EquipSet.CELESTIAL_PRISM, level = 6),
+                EquipmentData.generateEquipment(rarity = EquipRarity.RED, forcedSet = EquipSet.CELESTIAL_PRISM, level = 5)
+            )
+            TemptationRewardKind.HERO_SHARDS_PACK -> listOf(
+                EquipmentData.generateEquipment(rarity = EquipRarity.ORANGE)
+            )
+        }
+
         _state.update { cur ->
             val updated = cur.heroes.toMutableMap()
-            val inst = updated[popup.heroId] ?: HeroInstance(popup.heroId, star = t?.rarity?.initialStar ?: 1)
-            updated[popup.heroId] = inst.copy(
-                owned = true,
-                star = if (inst.owned) inst.star else (t?.rarity?.initialStar ?: 1),
-                shards = inst.shards + popup.shardsReward
-            )
+            if (popup.shardsReward > 0) {
+                val inst = updated[popup.heroId] ?: HeroInstance(popup.heroId, star = t?.rarity?.initialStar ?: 1)
+                updated[popup.heroId] = inst.copy(
+                    owned = true,
+                    star = if (inst.owned) inst.star else (t?.rarity?.initialStar ?: 1),
+                    shards = inst.shards + popup.shardsReward
+                )
+            }
             cur.copy(
                 heroes = updated,
+                equipments = cur.equipments + newEquipments,
+                starforgeStones = cur.starforgeStones + popup.stonesReward,
                 voidCrystals = cur.voidCrystals + popup.crystalsReward,
                 totalSimulatedSpendRmb = cur.totalSimulatedSpendRmb + popup.priceRmb,
                 activePopup = null,
                 purchasedOfferIds = cur.purchasedOfferIds + popup.id
             )
         }
-        showToast("【沙盒模拟支付 ¥${popup.priceRmb} 成功】获 ${heroName}碎片 ×${popup.shardsReward} & 虚空晶 +${popup.crystalsReward}！")
+        val extraMsg = if (popup.shardsReward > 0) "${heroName}碎片×${popup.shardsReward} + " else ""
+        showToast("♡ 契约达成(¥${popup.priceRmb}模拟)！获得 ${extraMsg}${newEquipments.size}件绝世装备 & 强化石+${popup.stonesReward}！")
         persistAsync()
     }
 
@@ -1161,6 +1535,93 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         persistAsync()
     }
 
+    fun gmSummonLilithPopup() {
+        val popup = buildFlashOffer(
+            id = "gm_lilith_${System.currentTimeMillis()}",
+            title = "极乐秘境 · 苍穹至尊炫彩契约",
+            subtitle = "莉莉丝为您奉上至臻炫彩神装与超凡红装，点击立绘可触发私语互动！",
+            triggerReason = "GM 手动召唤莉莉丝弹窗",
+            heroId = "cassius",
+            shardsReward = 0,
+            crystalsReward = 3280,
+            priceRmb = 198,
+            triggerType = TemptationTriggerType.GM_PREVIEW,
+            rewardKind = TemptationRewardKind.FORBIDDEN_PRISMATIC_DEAL,
+            rebateLabel = "限时 800% 返利",
+            stonesReward = 15000L
+        )
+        _state.update { it.copy(activePopup = popup) }
+        _showGmPanel.value = false
+    }
+
+    fun gmGrantFullPrismatic8Set() {
+        val full8 = EquipSlot.entries.map { slot ->
+            EquipmentData.generateEquipment(
+                slot = slot,
+                rarity = EquipRarity.PRISMATIC,
+                forcedSet = EquipSet.CELESTIAL_PRISM,
+                level = 15
+            )
+        }
+        _state.update { cur ->
+            cur.copy(
+                equipments = cur.equipments + full8,
+                starforgeStones = cur.starforgeStones + 100_000L
+            )
+        }
+        showToast("[GM] 已发放 8 槽全套【苍穹至尊·炫彩神装】+ 10万星铸强化石！前往英雄【军械装配】一键穿戴！")
+        persistAsync()
+    }
+
+    fun gmGrantRandom30Equipments() {
+        val rarities = listOf(
+            EquipRarity.WHITE, EquipRarity.WHITE, EquipRarity.WHITE,
+            EquipRarity.GREEN, EquipRarity.GREEN, EquipRarity.GREEN,
+            EquipRarity.BLUE, EquipRarity.BLUE, EquipRarity.BLUE,
+            EquipRarity.PURPLE, EquipRarity.PURPLE, EquipRarity.ORANGE,
+            EquipRarity.RED, EquipRarity.PRISMATIC
+        )
+        val batch = List(30) {
+            EquipmentData.generateEquipment(rarity = rarities.random())
+        }
+        _state.update { cur ->
+            cur.copy(equipments = cur.equipments + batch)
+        }
+        showToast("[GM] 已随机发放 30 件白~炫彩各品级装备！可测试一键穿戴与一键分解！")
+        persistAsync()
+    }
+
+    fun gmImportPortraitMappingJson(rawJson: String) {
+        try {
+            val obj = JSONObject(rawJson.trim())
+            var updatedHeroesCount = 0
+            var lilithUpdated = false
+            _state.update { cur ->
+                val heroesCopy = cur.heroes.toMutableMap()
+                var newLilithUri = cur.customTemptressUri
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val url = obj.optString(key, "").trim()
+                    if (url.isBlank()) continue
+                    if (key.equals("lilith", ignoreCase = true) || key.equals("temptress", ignoreCase = true)) {
+                        newLilithUri = url
+                        lilithUpdated = true
+                    } else if (heroesCopy.containsKey(key)) {
+                        heroesCopy[key] = heroesCopy[key]!!.copy(customPortraitUri = url)
+                        updatedHeroesCount++
+                    }
+                }
+                cur.copy(heroes = heroesCopy, customTemptressUri = newLilithUri)
+            }
+            val lilithNote = if (lilithUpdated) " + 莉莉丝立绘" else ""
+            showToast("[GM] 立绘 JSON 解析成功！批量更新 $updatedHeroesCount 名英雄$lilithNote")
+            persistAsync()
+        } catch (_: Exception) {
+            showToast("JSON 格式有误，请检查是否为 {\"tielong\":\"https://...\"} 结构")
+        }
+    }
+
     fun gmTriggerStarUpPopup() {
         val targetId = when {
             _state.value.serverDay >= 8 -> "lanbo"
@@ -1176,7 +1637,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             heroId = targetId,
             shardsReward = 180,
             crystalsReward = 1680,
-            priceRmb = 98
+            priceRmb = 98,
+            triggerType = TemptationTriggerType.HERO_STAR_UP,
+            rewardKind = TemptationRewardKind.HERO_SHARDS_PACK,
+            rebateLabel = "限时 800% 返利",
+            stonesReward = 3500L
         )
         _state.update { cur -> cur.copy(activePopup = popup) }
         _showGmPanel.value = false
@@ -1188,6 +1653,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             _state.value = HeroCatalog.createDefaultState()
             _selectedHeroDetailId.value = null
             _gachaReveal.value = null
+            _equipGachaReveal.value = null
             _showBattleOverlay.value = false
             _showBestiaryOverlay.value = false
             _showSmelterDialog.value = false
@@ -1204,7 +1670,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         heroId: String,
         shardsReward: Int,
         crystalsReward: Int,
-        priceRmb: Int
+        priceRmb: Int,
+        triggerType: TemptationTriggerType = TemptationTriggerType.HERO_STAR_UP,
+        rewardKind: TemptationRewardKind = TemptationRewardKind.HERO_SHARDS_PACK,
+        rebateLabel: String = "限时 800% 返利",
+        stonesReward: Long = 1500L
     ): FlashOfferPopup = FlashOfferPopup(
         id = id,
         title = title,
@@ -1214,6 +1684,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         shardsReward = shardsReward,
         crystalsReward = crystalsReward,
         priceRmb = priceRmb,
-        expiresAtMs = System.currentTimeMillis() + 15 * 60 * 1000L
+        expiresAtMs = System.currentTimeMillis() + 15 * 60 * 1000L,
+        triggerType = triggerType,
+        rewardKind = rewardKind,
+        rebateLabel = rebateLabel,
+        stonesReward = stonesReward
     )
 }

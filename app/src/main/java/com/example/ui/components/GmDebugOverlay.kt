@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,12 +27,19 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -41,6 +52,7 @@ import com.example.ui.theme.CrtBg
 import com.example.ui.theme.CrtGreen
 import com.example.ui.theme.CrtGreenDim
 import com.example.ui.theme.ObsidianHull
+import com.example.ui.theme.Parchment
 import com.example.ui.theme.SteelPlate
 import com.example.ui.theme.TextSecondary
 
@@ -77,10 +89,23 @@ fun GmDebugDialog(
     onUnlockAll30Heroes: () -> Unit,
     onAddAllEnemyKills: (Int) -> Unit,
     onGrantUniversalShards200: () -> Unit,
+    onSummonLilithPopup: () -> Unit,
+    onGrantFullPrismatic8Set: () -> Unit,
+    onGrantRandom30Equipments: () -> Unit,
+    onImportPortraitMappingJson: (String) -> Unit,
+    onCustomTemptressPicked: (String?) -> Unit,
     onSetServerDay: (Int) -> Unit,
     onTriggerStarPopup: () -> Unit,
     onResetSave: () -> Unit
 ) {
+    var showJsonImportDialog by remember { mutableStateOf(false) }
+
+    val lilithPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) onCustomTemptressPicked(uri.toString())
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -100,13 +125,13 @@ fun GmDebugDialog(
                 ) {
                     Column {
                         Text(
-                            text = "GM 策划调试终端 // COGITATOR v2",
+                            text = "GM 策划调试终端 // COGITATOR v3",
                             style = MaterialTheme.typography.titleSmall,
                             color = CrtGreen,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Day ${state.serverDay} · 抽券:${state.pullTickets} · 精粹:${state.warrantEssence} · 累充¥${state.totalSimulatedSpendRmb}",
+                            text = "Day ${state.serverDay} · 装备:${state.equipments.size} · 强化石:${state.starforgeStones}",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -128,11 +153,65 @@ fun GmDebugDialog(
                 CrtTerminalBox {
                     val ownedCnt = state.heroes.values.count { it.owned }
                     Text(
-                        text = "> [STATUS] 英雄 $ownedCnt/30 | 机仆=${if (state.isAutoServitorActive) "ON" else "OFF"} | 50抽保底=${state.gachaPityCount}/50",
+                        text = "> [STATUS] 英雄 $ownedCnt/30 | 装备 ${state.equipments.size}件 | 抽券 ${state.pullTickets} | 50保底 ${state.gachaPityCount}/50",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen
                     )
                 }
+
+                Spacer(Modifier.height(10.dp))
+
+                // NEW Section 0: Lilith Temptation & 8-Slot Prismatic Gear
+                Text(
+                    text = "★ 第三轮新增：炫彩 8 槽套装 / 莉莉丝弹窗 / 批量立绘",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFFF79C6)
+                )
+                Spacer(Modifier.height(6.dp))
+                GothicActionButton(
+                    text = "♡ 召唤【靡音妖姬·莉莉丝】诱惑弹窗 ♡",
+                    onClick = onSummonLilithPopup,
+                    isCrimson = true,
+                    testTag = "gm_summon_lilith_popup",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                GothicActionButton(
+                    text = "✦ 发放 8 槽全套炫彩神装 + 10万强化石",
+                    onClick = onGrantFullPrismatic8Set,
+                    isCrt = true,
+                    testTag = "gm_grant_prismatic_8set",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GothicActionButton(
+                        text = "随机发30件装备",
+                        onClick = onGrantRandom30Equipments,
+                        testTag = "gm_grant_random_30_equip",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "导入立绘映射JSON",
+                        onClick = { showJsonImportDialog = true },
+                        testTag = "gm_import_portrait_json",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                GothicActionButton(
+                    text = "更换【莉莉丝】高清本地立绘",
+                    onClick = {
+                        lilithPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    testTag = "gm_pick_lilith_portrait",
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Spacer(Modifier.height(10.dp))
 
@@ -252,7 +331,7 @@ fun GmDebugDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GothicActionButton(
-                        text = "触发升星弹窗礼包",
+                        text = "触发升星莉莉丝弹窗",
                         onClick = onTriggerStarPopup,
                         testTag = "gm_trigger_popup_button",
                         modifier = Modifier.weight(1f)
@@ -278,6 +357,80 @@ fun GmDebugDialog(
                         text = "提示：所有付费按钮均为【沙盒模拟支付】，不会产生真实扣费。",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen.copy(alpha = 0.8f)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showJsonImportDialog) {
+        PortraitMappingJsonDialog(
+            onImport = { json ->
+                onImportPortraitMappingJson(json)
+                showJsonImportDialog = false
+            },
+            onDismiss = { showJsonImportDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun PortraitMappingJsonDialog(
+    onImport: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var jsonText by remember {
+        mutableStateOf(
+            "{\n  \"tielong\": \"\",\n  \"cassius\": \"\",\n  \"lilith\": \"\"\n}"
+        )
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            color = SteelPlate,
+            border = BorderStroke(1.5.dp, BrassGold)
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("批量导入立绘映射 JSON", style = MaterialTheme.typography.titleMedium, color = BrassBright)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "填入英雄 ID（如 tielong / gore / valdor）或 \"lilith\" 对应的图片 URL / URI，一键批量替换立绘。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Parchment
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = jsonText,
+                    onValueChange = { jsonText = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .testTag("portrait_json_input"),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CrtGreen,
+                        unfocusedBorderColor = BrassGold,
+                        focusedTextColor = CrtGreen,
+                        unfocusedTextColor = Parchment
+                    ),
+                    textStyle = MaterialTheme.typography.labelSmall
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GothicActionButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "解析并批量替换",
+                        onClick = { onImport(jsonText) },
+                        isCrt = true,
+                        testTag = "portrait_json_apply_button",
+                        modifier = Modifier.weight(1.3f)
                     )
                 }
             }

@@ -4,16 +4,21 @@ import com.example.R
 import com.example.game.model.CabinType
 import com.example.game.model.Faction
 import com.example.game.model.HeroCombatArchetype
+import com.example.game.model.HeroHeadgear
+import com.example.game.model.HeroPortraitWeapon
 import com.example.game.model.HeroRarity
 import com.example.game.model.HeroRole
+import com.example.game.model.HeroSilhouette
 import com.example.game.model.HeroSkill
 import com.example.game.model.HeroTemplate
+import com.example.game.model.HeroVisualSpec
 import com.example.game.model.PixelBodyTemplate
 import com.example.game.model.PixelUnitConfig
 import com.example.game.model.PixelWeaponType
 
 /**
  * Complete 30-Hero 5-Tier Roster (Green 10 / Blue 8 / Purple 6 / Gold 4 / Red 2).
+ * Every single hero has a unique parametric HeroVisualSpec for HeroPortraitArtwork.
  */
 object HeroesData {
 
@@ -45,6 +50,7 @@ object HeroesData {
                 "死守防线", "生命低于40%时额外减伤 25%。"
             ),
             pixelConfig = PixelUnitConfig("buck", PixelBodyTemplate.HUMAN, PixelWeaponType.SHIELD_BLADE, "#4A5A46", "#2B3429", "#A89B74", "#38FF7A", "#9DA6B8"),
+            visual = HeroVisualSpec(HeroSilhouette.GUARD_INFANTRY, HeroHeadgear.GAS_MASK, HeroPortraitWeapon.SHIELD_BLADE, "#4A5A46", "#252E23", "#4ADE80", -4f),
             combatArchetype = HeroCombatArchetype.STANDARD_MELEE
         ),
         HeroTemplate(
@@ -61,6 +67,7 @@ object HeroesData {
                 "弱点锁定", "每第3次射击必定触发暴击。"
             ),
             pixelConfig = PixelUnitConfig("lane", PixelBodyTemplate.HUMAN, PixelWeaponType.BOLTER, "#4E5F4B", "#262E25", "#C8A258", "#FF4A4A", "#7A8494"),
+            visual = HeroVisualSpec(HeroSilhouette.SNIPER_CLOAK, HeroHeadgear.BIONIC_EYE, HeroPortraitWeapon.BOLTER, "#3E5443", "#1E2A22", "#FF5A5A", 5f),
             combatArchetype = HeroCombatArchetype.STANDARD_RANGED
         ),
         HeroTemplate(
@@ -77,6 +84,7 @@ object HeroesData {
                 "过载修复", "释放技能同时提升目标 15% 护甲。"
             ),
             pixelConfig = PixelUnitConfig("servitor07", PixelBodyTemplate.HUMAN, PixelWeaponType.FLAMER, "#732229", "#3B2828", "#C8A258", "#38FF7A", "#66E3FF"),
+            visual = HeroVisualSpec(HeroSilhouette.MECH_TENTACLES, HeroHeadgear.BIONIC_EYE, HeroPortraitWeapon.FLAMER, "#732229", "#2C1D1E", "#38FF7A", -6f),
             combatArchetype = HeroCombatArchetype.HEAL_SINGLE
         ),
         HeroTemplate(
@@ -93,6 +101,7 @@ object HeroesData {
                 "余烬抚慰", "治疗后附带2秒持续微弱回血。"
             ),
             pixelConfig = PixelUnitConfig("mia", PixelBodyTemplate.HUMAN, PixelWeaponType.STAFF, "#6E1822", "#3A1016", "#EBD08A", "#FFD25A", "#EBD08A"),
+            visual = HeroVisualSpec(HeroSilhouette.SISTER_ROBE, HeroHeadgear.HOOD, HeroPortraitWeapon.STAFF, "#7C1E2B", "#3B1018", "#FFD25A", 3f),
             combatArchetype = HeroCombatArchetype.HEAL_SINGLE
         ),
         HeroTemplate(
@@ -109,6 +118,7 @@ object HeroesData {
                 "货舱狂怒", "受击时额外回复 8 点能量。"
             ),
             pixelConfig = PixelUnitConfig("dazhuang", PixelBodyTemplate.HUMAN, PixelWeaponType.THUNDER_HAMMER, "#5E4F3D", "#332B21", "#C8A258", "#FF7A2F", "#8A94A6"),
+            visual = HeroVisualSpec(HeroSilhouette.HEAVY_ARMOR, HeroHeadgear.GAS_MASK, HeroPortraitWeapon.HEAVY_HAMMER, "#68553E", "#2F261B", "#FF8C42", -5f),
             combatArchetype = HeroCombatArchetype.STANDARD_MELEE
         ),
         HeroTemplate(
@@ -125,6 +135,7 @@ object HeroesData {
                 "全频共振", "开局额外为自己增加 30 点初始能量。"
             ),
             pixelConfig = PixelUnitConfig("dick", PixelBodyTemplate.HUMAN, PixelWeaponType.BOLTER, "#3C4C5C", "#1F2833", "#C8A258", "#38FF7A", "#66E3FF"),
+            visual = HeroVisualSpec(HeroSilhouette.GUARD_INFANTRY, HeroHeadgear.BIONIC_EYE, HeroPortraitWeapon.BOLTER, "#394D63", "#1A2530", "#38FF7A", 6f),
             combatArchetype = HeroCombatArchetype.ENERGY_BOOST
         ),
         HeroTemplate(
@@ -141,6 +152,7 @@ object HeroesData {
                 "双联弹链", "攻速增益效果延长并附带 +8% 攻击。"
             ),
             pixelConfig = PixelUnitConfig("servitor19", PixelBodyTemplate.HUMAN, PixelWeaponType.BOLTER, "#6B242B", "#2F1B1D", "#B89852", "#38FF7A", "#C8A258"),
+            visual = HeroVisualSpec(HeroSilhouette.MECH_TENTACLES, HeroHeadgear.FULL_HELMET, HeroPortraitWeapon.ORBITAL_CANNON, "#6B2830", "#2A1618", "#5CFF9D", 4f),
             combatArchetype = HeroCombatArchetype.ENERGY_BOOST
         ),
         HeroTemplate(
@@ -157,6 +169,7 @@ object HeroesData {
                 "急救护盾", "治疗同时赋予目标 12% 最大生命护盾。"
             ),
             pixelConfig = PixelUnitConfig("sarah", PixelBodyTemplate.HUMAN, PixelWeaponType.STAFF, "#D9D2C5", "#5B6470", "#C92431", "#38FF7A", "#FFFFFF"),
+            visual = HeroVisualSpec(HeroSilhouette.GUARD_INFANTRY, HeroHeadgear.SILVER_HALO, HeroPortraitWeapon.STAFF, "#A8B0B8", "#3D4652", "#38FF7A", -3f),
             combatArchetype = HeroCombatArchetype.HEAL_SINGLE
         ),
         HeroTemplate(
@@ -173,6 +186,7 @@ object HeroesData {
                 "火星溅射", "灼烧伤害提升 30% 并波及相邻敌人。"
             ),
             pixelConfig = PixelUnitConfig("pete", PixelBodyTemplate.HUMAN, PixelWeaponType.FLAMER, "#6E2B1E", "#2D1814", "#C8A258", "#FF7A2F", "#FF9A3D"),
+            visual = HeroVisualSpec(HeroSilhouette.GUARD_INFANTRY, HeroHeadgear.GAS_MASK, HeroPortraitWeapon.FLAMER, "#7A3022", "#321611", "#FF7A2F", 7f),
             combatArchetype = HeroCombatArchetype.BURN_AOE
         ),
         HeroTemplate(
@@ -189,6 +203,7 @@ object HeroesData {
                 "精准齐射", "技能命中必定无视闪避。"
             ),
             pixelConfig = PixelUnitConfig("noah", PixelBodyTemplate.HUMAN, PixelWeaponType.BOLTER, "#2B3245", "#1A1E2B", "#E0B85A", "#66E3FF", "#EBD08A"),
+            visual = HeroVisualSpec(HeroSilhouette.SNIPER_CLOAK, HeroHeadgear.OFFICER_CAP, HeroPortraitWeapon.BOLTER, "#2C3952", "#181F30", "#66E3FF", -5f),
             combatArchetype = HeroCombatArchetype.STANDARD_RANGED
         ),
 
@@ -207,6 +222,7 @@ object HeroesData {
                 "碎甲弹匣", "对重甲目标伤害额外 +30%。"
             ),
             pixelConfig = PixelUnitConfig("cole", PixelBodyTemplate.ARMORED, PixelWeaponType.BOLTER, "#2E4057", "#1C2736", "#C8A258", "#66E3FF", "#A8B2C2"),
+            visual = HeroVisualSpec(HeroSilhouette.HEAVY_ARMOR, HeroHeadgear.FULL_HELMET, HeroPortraitWeapon.BOLTER, "#2E4668", "#18263A", "#38BDF8", -4f),
             combatArchetype = HeroCombatArchetype.STANDARD_RANGED
         ),
         HeroTemplate(
@@ -223,6 +239,7 @@ object HeroesData {
                 "爆燃燃料罐", "引爆敌人身上灼烧，造成额外火橙爆伤。"
             ),
             pixelConfig = PixelUnitConfig("charcoal", PixelBodyTemplate.ARMORED, PixelWeaponType.FLAMER, "#8C2D19", "#3B150E", "#E0B85A", "#FF6A2B", "#FF9933"),
+            visual = HeroVisualSpec(HeroSilhouette.HEAVY_ARMOR, HeroHeadgear.GAS_MASK, HeroPortraitWeapon.FLAMER, "#94321D", "#3B150E", "#FF6A2B", 6f),
             combatArchetype = HeroCombatArchetype.BURN_AOE
         ),
         HeroTemplate(
@@ -239,6 +256,7 @@ object HeroesData {
                 "过载线圈", "超频期间全队暴击率额外 +12%。"
             ),
             pixelConfig = PixelUnitConfig("watt", PixelBodyTemplate.HUMAN, PixelWeaponType.STAFF, "#7A1F28", "#2B1418", "#C8A258", "#38FF7A", "#38FF7A"),
+            visual = HeroVisualSpec(HeroSilhouette.MECH_TENTACLES, HeroHeadgear.HOOD, HeroPortraitWeapon.STAFF, "#82202A", "#2C1115", "#38FF7A", -7f),
             combatArchetype = HeroCombatArchetype.ENERGY_BOOST
         ),
         HeroTemplate(
@@ -255,6 +273,7 @@ object HeroesData {
                 "绝杀补枪", "目标血量低于35%时伤害翻倍。"
             ),
             pixelConfig = PixelUnitConfig("phantom", PixelBodyTemplate.HUMAN, PixelWeaponType.LASER_CANNON, "#1F2633", "#11151C", "#7A8CA3", "#38FF7A", "#66E3FF"),
+            visual = HeroVisualSpec(HeroSilhouette.SNIPER_CLOAK, HeroHeadgear.HOOD, HeroPortraitWeapon.SNIPER_RIFLE, "#1D283A", "#0E141E", "#38BDF8", 8f),
             combatArchetype = HeroCombatArchetype.EXECUTION_ASSASSIN
         ),
         HeroTemplate(
@@ -271,6 +290,7 @@ object HeroesData {
                 "盾反震荡", "护盾存在期间反弹 20% 伤害。"
             ),
             pixelConfig = PixelUnitConfig("marcus", PixelBodyTemplate.ARMORED, PixelWeaponType.SHIELD_BLADE, "#324A6D", "#1B283C", "#E0B85A", "#66E3FF", "#EBD08A"),
+            visual = HeroVisualSpec(HeroSilhouette.HEAVY_ARMOR, HeroHeadgear.CROWN, HeroPortraitWeapon.SHIELD_BLADE, "#34517A", "#192942", "#66E3FF", -3f),
             combatArchetype = HeroCombatArchetype.STANDARD_MELEE
         ),
         HeroTemplate(
@@ -287,6 +307,7 @@ object HeroesData {
                 "枪管过热", "越战越勇，每轮射击攻击力 +5%。"
             ),
             pixelConfig = PixelUnitConfig("ironwrist", PixelBodyTemplate.HUMAN, PixelWeaponType.LASER_CANNON, "#4A5240", "#292E24", "#C8A258", "#FF7A2F", "#8A94A6"),
+            visual = HeroVisualSpec(HeroSilhouette.GUARD_INFANTRY, HeroHeadgear.FULL_HELMET, HeroPortraitWeapon.ORBITAL_CANNON, "#4E5942", "#272D22", "#FFA43B", 5f),
             combatArchetype = HeroCombatArchetype.BURN_AOE
         ),
         HeroTemplate(
@@ -303,6 +324,7 @@ object HeroesData {
                 "复苏之光", "治疗暴击时额外回复目标 15 能量。"
             ),
             pixelConfig = PixelUnitConfig("lorraine", PixelBodyTemplate.HUMAN, PixelWeaponType.STAFF, "#8C1D24", "#4A0D12", "#F5DF98", "#FFD25A", "#EBD08A"),
+            visual = HeroVisualSpec(HeroSilhouette.SISTER_ROBE, HeroHeadgear.SILVER_HALO, HeroPortraitWeapon.STAFF, "#911E28", "#480C14", "#FFE07D", -4f),
             combatArchetype = HeroCombatArchetype.HEAL_ALL
         ),
         HeroTemplate(
@@ -319,6 +341,7 @@ object HeroesData {
                 "麻痹电击", "被闪电击中的敌人攻速降低 20%。"
             ),
             pixelConfig = PixelUnitConfig("tesla", PixelBodyTemplate.HUMAN, PixelWeaponType.LASER_CANNON, "#751D26", "#2E1216", "#C8A258", "#66E3FF", "#38FF7A"),
+            visual = HeroVisualSpec(HeroSilhouette.MECH_TENTACLES, HeroHeadgear.BIONIC_EYE, HeroPortraitWeapon.SNIPER_RIFLE, "#701E2C", "#241118", "#66E3FF", 6f),
             combatArchetype = HeroCombatArchetype.ORBITAL_BEAM
         ),
 
@@ -338,6 +361,7 @@ object HeroesData {
                 "血怒屠戮", "钩中目标后自身减伤 35% 并持续嘲讽敌阵。"
             ),
             pixelConfig = PixelUnitConfig("gore", PixelBodyTemplate.ARMORED, PixelWeaponType.HOOK_CHAIN, "#2E333E", "#191C22", "#C8A258", "#FF3333", "#CBD5E1"),
+            visual = HeroVisualSpec(HeroSilhouette.HEAVY_ARMOR, HeroHeadgear.FULL_HELMET, HeroPortraitWeapon.CHAIN_HOOK, "#323847", "#1B1E26", "#FF3B4D", -6f),
             combatArchetype = HeroCombatArchetype.HOOK_TANK
         ),
         HeroTemplate(
@@ -354,6 +378,7 @@ object HeroesData {
                 "不灭赞歌", "治疗溢出转为护盾并提升全队 18% 攻击。"
             ),
             pixelConfig = PixelUnitConfig("vera", PixelBodyTemplate.HUMAN, PixelWeaponType.STAFF, "#7D1620", "#3B0A10", "#EBD08A", "#FF9933", "#FFD25A"),
+            visual = HeroVisualSpec(HeroSilhouette.SISTER_ROBE, HeroHeadgear.SILVER_HALO, HeroPortraitWeapon.STAFF, "#8C1826", "#3D0A12", "#FF9933", 4f),
             combatArchetype = HeroCombatArchetype.HEAL_ALL
         ),
         HeroTemplate(
@@ -370,6 +395,7 @@ object HeroesData {
                 "机魂共鸣", "释放必杀技时为全体友军回复 22 点能量。"
             ),
             pixelConfig = PixelUnitConfig("omega", PixelBodyTemplate.ARMORED, PixelWeaponType.LASER_CANNON, "#7D1A21", "#330D11", "#C8A258", "#38FF7A", "#38FF7A"),
+            visual = HeroVisualSpec(HeroSilhouette.MECH_TENTACLES, HeroHeadgear.HOOD, HeroPortraitWeapon.ORBITAL_CANNON, "#871C24", "#2E0C10", "#38FF7A", -5f),
             combatArchetype = HeroCombatArchetype.ORBITAL_BEAM
         ),
         HeroTemplate(
@@ -386,6 +412,7 @@ object HeroesData {
                 "死战到底", "友军血量越低，督战增伤幅度越高。"
             ),
             pixelConfig = PixelUnitConfig("klaus", PixelBodyTemplate.HUMAN, PixelWeaponType.CHAINSWORD, "#1C1E26", "#8C1D24", "#E0B85A", "#FF4444", "#CBD5E1"),
+            visual = HeroVisualSpec(HeroSilhouette.GUARD_INFANTRY, HeroHeadgear.OFFICER_CAP, HeroPortraitWeapon.CHAINSWORD, "#202430", "#7D1A22", "#FF4D4D", 5f),
             combatArchetype = HeroCombatArchetype.ENERGY_BOOST
         ),
         HeroTemplate(
@@ -402,6 +429,7 @@ object HeroesData {
                 "致命追猎", "击杀目标后立刻回复 45 点能量并刷新攻速。"
             ),
             pixelConfig = PixelUnitConfig("nightblade", PixelBodyTemplate.HUMAN, PixelWeaponType.SCYTHE, "#181C26", "#2F193B", "#C8A258", "#B36BFF", "#66E3FF"),
+            visual = HeroVisualSpec(HeroSilhouette.SNIPER_CLOAK, HeroHeadgear.HOOD, HeroPortraitWeapon.DUAL_BLADES, "#231B36", "#110D1C", "#C084FC", -8f),
             combatArchetype = HeroCombatArchetype.EXECUTION_ASSASSIN
         ),
         HeroTemplate(
@@ -418,6 +446,7 @@ object HeroesData {
                 "零距过热", "每次射击削减目标 25% 护甲。"
             ),
             pixelConfig = PixelUnitConfig("rex", PixelBodyTemplate.ARMORED, PixelWeaponType.FLAMER, "#3A3F4B", "#1F242D", "#E0B85A", "#FF6A2B", "#FF9A3D"),
+            visual = HeroVisualSpec(HeroSilhouette.HEAVY_ARMOR, HeroHeadgear.BIONIC_EYE, HeroPortraitWeapon.FLAMER, "#434A59", "#212630", "#FF7326", 4f),
             combatArchetype = HeroCombatArchetype.PERCENT_MELTA
         ),
 
@@ -437,6 +466,7 @@ object HeroesData {
                 "铁龙不屈", "血量低于45%触发雷霆过载，伤害 +45% 并回复 25% 生命。"
             ),
             pixelConfig = PixelUnitConfig("tielong", PixelBodyTemplate.ARMORED, PixelWeaponType.THUNDER_HAMMER, "#242A36", "#8C1D24", "#EBD08A", "#FFE87A", "#FFD54F", hasBossAura = true),
+            visual = HeroVisualSpec(HeroSilhouette.HEAVY_ARMOR, HeroHeadgear.CROWN, HeroPortraitWeapon.HEAVY_HAMMER, "#2A3242", "#8C1D24", "#FFE87A", -5f),
             combatArchetype = HeroCombatArchetype.STANDARD_MELEE
         ),
         HeroTemplate(
@@ -454,6 +484,7 @@ object HeroesData {
                 "绝境焚城", "每第3刀必暴击并溅射全体敌军！"
             ),
             pixelConfig = PixelUnitConfig("lanbo", PixelBodyTemplate.ARMORED, PixelWeaponType.GREAT_AXE, "#1B1F28", "#4A1216", "#E0B85A", "#FF3B3B", "#FF6A2B", hasBossAura = true),
+            visual = HeroVisualSpec(HeroSilhouette.SNIPER_CLOAK, HeroHeadgear.BIONIC_EYE, HeroPortraitWeapon.DUAL_BLADES, "#1F2430", "#69181F", "#FF5238", 7f),
             combatArchetype = HeroCombatArchetype.LIFESTEAL_CARRY
         ),
         HeroTemplate(
@@ -470,6 +501,7 @@ object HeroesData {
                 "涅槃重生", "濒死队友自动触发一次圣火护盾急救。"
             ),
             pixelConfig = PixelUnitConfig("seraphina", PixelBodyTemplate.ARMORED, PixelWeaponType.STAFF, "#9E1B24", "#D9CBB0", "#FFF0A6", "#FF9933", "#FFD25A", hasBossAura = true, hasWings = true),
+            visual = HeroVisualSpec(HeroSilhouette.PRIMARCH_WINGS, HeroHeadgear.SILVER_HALO, HeroPortraitWeapon.STAFF, "#A81C28", "#5E1119", "#FFB84D", -3f),
             combatArchetype = HeroCombatArchetype.HEAL_ALL
         ),
         HeroTemplate(
@@ -486,6 +518,7 @@ object HeroesData {
                 "星舰火力支援", "每释放两次普攻自动触发一次免费轨道副炮。"
             ),
             pixelConfig = PixelUnitConfig("cawlton", PixelBodyTemplate.ARMORED, PixelWeaponType.LASER_CANNON, "#8C1D24", "#2B2F3A", "#E0B85A", "#38FF7A", "#66E3FF", hasBossAura = true, hasHeavyCannon = true),
+            visual = HeroVisualSpec(HeroSilhouette.MECH_TENTACLES, HeroHeadgear.CROWN, HeroPortraitWeapon.ORBITAL_CANNON, "#941E28", "#2B242A", "#38FF7A", 5f),
             combatArchetype = HeroCombatArchetype.ORBITAL_BEAM
         ),
 
@@ -505,6 +538,7 @@ object HeroesData {
                 "永冻冠冕", "冻结敌军承受 +45% 易伤，斩杀刷新高额冰霜护盾。"
             ),
             pixelConfig = PixelUnitConfig("cassius", PixelBodyTemplate.ARMORED, PixelWeaponType.CHAINSWORD, "#26334D", "#9C1826", "#F5DF98", "#66E3FF", "#9AF2FF", hasBossAura = true, hasWings = true),
+            visual = HeroVisualSpec(HeroSilhouette.PRIMARCH_WINGS, HeroHeadgear.CROWN, HeroPortraitWeapon.CHAINSWORD, "#25395C", "#8C1826", "#66E3FF", -4f),
             combatArchetype = HeroCombatArchetype.FROST_NUKE
         ),
         HeroTemplate(
@@ -521,6 +555,7 @@ object HeroesData {
                 "不朽裁决", "斩杀目标后立刻对全体敌军追加一次金色冲击波！"
             ),
             pixelConfig = PixelUnitConfig("valdor", PixelBodyTemplate.ARMORED, PixelWeaponType.SCYTHE, "#C8A258", "#8C1D24", "#FFF5C2", "#FF3B4D", "#FFE680", hasBossAura = true, hasWings = true),
+            visual = HeroVisualSpec(HeroSilhouette.PRIMARCH_WINGS, HeroHeadgear.CROWN, HeroPortraitWeapon.POWER_HALBERD, "#D4AE5E", "#8C1D24", "#FF3B4D", 4f),
             combatArchetype = HeroCombatArchetype.EXECUTION_ASSASSIN
         )
     )
