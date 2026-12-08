@@ -91,6 +91,9 @@ fun GmDebugDialog(
     onGrantUniversalShards200: () -> Unit,
     onSummonLilithPopup: () -> Unit,
     onOpenArtStudio: () -> Unit,
+    onUnlockAllShipsAndSkins: () -> Unit,
+    onUnlockWarpAndSweep50: () -> Unit,
+    onGrantAll4FullSets32: () -> Unit,
     onFillManpowerAndOrders20: () -> Unit,
     onJumpPlanetStage: (Int) -> Unit,
     onGrantAllChests3: () -> Unit,
@@ -131,13 +134,13 @@ fun GmDebugDialog(
                 ) {
                     Column {
                         Text(
-                            text = "GM 策划调试终端 // COGITATOR v4",
+                            text = "GM 策划调试终端 // COGITATOR v5",
                             style = MaterialTheme.typography.titleSmall,
                             color = CrtGreen,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "兵力:${state.manpower}/${state.maxManpower} · 宝箱:${state.totalUnopenedChests} · 星区:${state.unlockedSectorMax}/3",
+                            text = "战舰:${state.ownedShipIds.size}/6 · 船皮:${state.ownedSkinIds.size}/4 · 扫荡券:${state.sweepTickets} · 兵力:${state.manpower}/${state.maxManpower}",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -158,8 +161,9 @@ fun GmDebugDialog(
 
                 CrtTerminalBox {
                     val ownedCnt = state.heroes.values.count { it.owned }
+                    val warpStatus = if (state.hasWarpPrivilege) "已激活" else "未激活"
                     Text(
-                        text = "> [STATUS] 英雄 $ownedCnt/30 | 装备 ${state.equipments.size}件 | 抽券 ${state.pullTickets} | 资产库 ${state.customArtPaths.size}图",
+                        text = "> [v5] 英雄 $ownedCnt/30 | 装备 ${state.equipments.size}件 | 曲速:$warpStatus | 资产库 ${state.customArtPaths.size}图",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen
                     )
@@ -167,7 +171,44 @@ fun GmDebugDialog(
 
                 Spacer(Modifier.height(10.dp))
 
-                // NEW Section V4: Art Studio, Manpower, Milestones, Chests, 3-Sector SLG
+                // NEW Section V5: Warships + Skins, Warp/Sweep, 4 Full Sets
+                Text(
+                    text = "★ 第五轮核心验证：6战舰4船皮 / 曲速扫荡 / 全4套32件神装",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BrassBright,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                GothicActionButton(
+                    text = "⚓ 一键解锁全部 6 艘战舰 + 4 款船皮（含圣天荣耀级）",
+                    onClick = onUnlockAllShipsAndSkins,
+                    isCrimson = true,
+                    testTag = "gm_unlock_all_ships_skins",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GothicActionButton(
+                        text = "⚡ 曲速特权 + 扫荡券×50",
+                        onClick = onUnlockWarpAndSweep50,
+                        isCrt = true,
+                        testTag = "gm_unlock_warp_sweep50",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "✦ 发放4大套装全套(32件)",
+                        onClick = onGrantAll4FullSets32,
+                        testTag = "gm_grant_all4_sets_32",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Section V4: Art Studio, Manpower, Milestones, Chests, 3-Sector SLG
                 Text(
                     text = "★ 第四轮核心验证：立绘工坊 / 兵力 / 里程碑 / 开箱 / 多星区混战",
                     style = MaterialTheme.typography.labelMedium,

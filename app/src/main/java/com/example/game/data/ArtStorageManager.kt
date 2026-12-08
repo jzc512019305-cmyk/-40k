@@ -58,6 +58,19 @@ object ArtStorageManager {
         }
     }
 
+    suspend fun saveBytes(context: Context, key: String, bytes: ByteArray): String? = withContext(Dispatchers.IO) {
+        try {
+            if (bytes.isEmpty()) return@withContext null
+            val dest = getArtFile(context, key)
+            dest.outputStream().use { output ->
+                output.write(bytes)
+            }
+            "${dest.absolutePath}?t=${dest.lastModified()}"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun deleteArt(context: Context, key: String): Boolean {
         val f = getArtFile(context, key)
         return if (f.exists()) f.delete() else false
@@ -80,8 +93,8 @@ object ArtStorageManager {
     }
 
     /**
-     * Auto-matches a filename (e.g. "lilith.png", "hero_26.png", "断刃·蓝波.webp", "gear_weapon.jpg")
-     * to a canonical art storage key.
+     * Auto-matches a filename (e.g. "lilith.png", "hero_26.png", "ship_celestial_glory.png",
+     * "断刃·蓝波.webp", "gear_weapon.jpg") to a canonical art storage key.
      */
     fun matchArtKeyFromFilename(filename: String): String? {
         val base = filename.substringBeforeLast('.').trim().lowercase()
@@ -92,7 +105,15 @@ object ArtStorageManager {
             return "lilith"
         }
 
-        // 2. Equipment slots (gear_head .. gear_banner)
+        // 2. Warships (ship_*)
+        ShipsData.allShips.forEach { ship ->
+            val idLow = ship.id.lowercase()
+            if (base == idLow || base == "ship_$idLow" || base.contains(ship.shortName.lowercase())) {
+                return ShipsData.artKeyForShip(ship.id)
+            }
+        }
+
+        // 3. Equipment slots (gear_head .. gear_banner)
         val slotKeywords = mapOf(
             "gear_head" to listOf("gear_head", "head", "头部", "头盔"),
             "gear_chest" to listOf("gear_chest", "chest", "胸部", "胸甲"),
@@ -107,7 +128,7 @@ object ArtStorageManager {
             if (tokens.any { base == it || base.startsWith(it) }) return key
         }
 
-        // 3. hero_1 .. hero_30 index match
+        // 4. hero_1 .. hero_30 index match
         val indexMatch = Regex("hero[_\\-]?(\\d{1,2})").find(base)
         if (indexMatch != null) {
             val idx = indexMatch.groupValues[1].toIntOrNull()
@@ -116,7 +137,7 @@ object ArtStorageManager {
             }
         }
 
-        // 4. Direct hero ID or Chinese name match
+        // 5. Direct hero ID or Chinese name match
         HeroesData.allHeroes.forEach { hero ->
             val idLow = hero.id.lowercase()
             val nameLow = hero.name.lowercase()

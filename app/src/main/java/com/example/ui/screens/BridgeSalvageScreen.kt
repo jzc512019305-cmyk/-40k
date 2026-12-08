@@ -56,11 +56,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.material.icons.filled.DirectionsBoat
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import com.example.game.data.EquipmentData
 import com.example.game.data.HeroCatalog
+import com.example.game.data.ShipClass
+import com.example.game.data.ShipSkinSpec
+import com.example.game.data.ShipSpec
+import com.example.game.data.ShipsData
 import com.example.game.model.CabinType
 import com.example.game.model.EquipRarity
 import com.example.game.model.GameState
+import java.io.File
 import com.example.game.pixel.PixelSpriteEngine
 import com.example.game.pixel.PixelSpriteEngine.drawPixelSprite
 import com.example.game.viewmodel.ProductionRates
@@ -125,25 +135,33 @@ fun BridgeSalvageScreen(
     onToggleAutoForge: () -> Unit,
     onSelectAutoSmeltThreshold: (EquipRarity) -> Unit,
     onAssignHero: (CabinType, String?) -> Unit,
+    onOpenShipDock: () -> Unit,
+    onAiGenerateActiveShipArt: () -> Unit,
     onQuickNavigateSupply: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var assigningCabin by remember { mutableStateOf<CabinType?>(null) }
+    val fleet = state.fleetBonuses
+    val customShipArt = state.customArtPaths[ShipsData.artKeyForShip(fleet.activeShip.id)]
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Upper Half (~42%): Interactive Pixel-Art Void Salvage Canvas
+        // Upper Half (~45%): Monumental Gothic Cathedral Flagship + Void Salvage Canvas
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.42f)
+                .weight(0.45f)
         ) {
             BridgeSalvageCanvas(
-                goldenAquilaSkin = state.goldenAquilaSkinOwned,
+                shipSpec = fleet.activeShip,
+                activeSkin = fleet.activeSkin,
+                customShipArtPath = customShipArt,
                 autoServitorActive = state.isAutoServitorActive,
                 autoServitorOwned = state.autoServitorOwned,
                 rentRemainingSec = state.servitorRentRemainingSec,
                 tractorLevel = state.cabins[CabinType.TRACTOR_ARRAY]?.level ?: 1,
                 onSalvageCollected = onSalvageCollected,
+                onOpenShipDock = onOpenShipDock,
+                onAiGenerateShipArt = onAiGenerateActiveShipArt,
                 onQuickUnlockAuto = onQuickNavigateSupply
             )
         }
@@ -227,16 +245,21 @@ fun BridgeSalvageScreen(
 
 @Composable
 private fun BridgeSalvageCanvas(
-    goldenAquilaSkin: Boolean,
+    shipSpec: ShipSpec,
+    activeSkin: ShipSkinSpec?,
+    customShipArtPath: String?,
     autoServitorActive: Boolean,
     autoServitorOwned: Boolean,
     rentRemainingSec: Long,
     tractorLevel: Int,
     onSalvageCollected: (Int, Boolean) -> String,
+    onOpenShipDock: () -> Unit,
+    onAiGenerateShipArt: () -> Unit,
     onQuickUnlockAuto: () -> Unit
 ) {
     val latestAuto by rememberUpdatedState(autoServitorActive)
     val latestTractorLvl by rememberUpdatedState(tractorLevel)
+    val latestBeamCount by rememberUpdatedState(shipSpec.shipClass.beamCount)
     val latestCallback by rememberUpdatedState(onSalvageCollected)
 
     val debrisList = remember { mutableStateListOf<FloatingDebris>() }
@@ -341,11 +364,11 @@ private fun BridgeSalvageCanvas(
                     }
                 }
 
-                // Auto-Servitor multi-hook firing
+                // Auto-Servitor multi-hook firing (scales with ship class beams: Frigate 1 / Cruiser 2 / Battleship 3+)
                 if (latestAuto) {
                     autoHookAcc += dt
-                    val maxBeams = (2 + latestTractorLvl / 2).coerceAtMost(4)
-                    if (autoHookAcc >= 0.42f && beams.size < maxBeams) {
+                    val maxBeams = (latestBeamCount + latestTractorLvl / 3).coerceAtLeast(latestBeamCount)
+                    if (autoHookAcc >= 0.36f && beams.size < maxBeams) {
                         val candidate = debrisList.firstOrNull { !it.hooked && it.x in 0.08f..0.92f }
                         if (candidate != null) {
                             autoHookAcc = 0f
@@ -465,20 +488,48 @@ private fun BridgeSalvageCanvas(
             )
 
             val shipCenterX = size.width * 0.5f
-            val shipBob = sin(tSec * 2.6f) * 5f
-            val shipCenterY = size.height * 0.78f + shipBob
+            val shipBob = sin(tSec * 2.1f) * 4.5f
+            val shipCenterY = size.height * 0.75f + shipBob
+            val shipW = size.width * shipSpec.shipClass.widthFraction
+            val shipH = (size.height * 0.31f).coerceIn(72f, 128f)
+
+            val hullPrimary = activeSkin?.hullTint ?: shipSpec.hullColor
+            val trimPrimary = activeSkin?.trimTint ?: shipSpec.trimColor
+            val engineGlow = activeSkin?.engineGlow ?: shipSpec.engineColor
+            val isPrismaticSkin = activeSkin?.isPrismatic == true
+            val isBattleship = shipSpec.shipClass == ShipClass.BATTLESHIP
+            val isCruiser = shipSpec.shipClass == ShipClass.CRUISER
+
+            // Emitter anchor positions for 1 / 2 / 3 tractor beams
+            val emitters = when (shipSpec.shipClass.beamCount) {
+                3 -> listOf(
+                    Offset(shipCenterX - shipW * 0.28f, shipCenterY - shipH * 0.24f),
+                    Offset(shipCenterX, shipCenterY - shipH * 0.42f),
+                    Offset(shipCenterX + shipW * 0.28f, shipCenterY - shipH * 0.24f)
+                )
+                2 -> listOf(
+                    Offset(shipCenterX - shipW * 0.22f, shipCenterY - shipH * 0.26f),
+                    Offset(shipCenterX + shipW * 0.22f, shipCenterY - shipH * 0.26f)
+                )
+                else -> listOf(Offset(shipCenterX, shipCenterY - shipH * 0.36f))
+            }
 
             // Draw plasma tractor beams first
-            beams.forEach { b ->
-                val target = debrisList.find { it.id == b.targetDebrisId } ?: return@forEach
-                val start = Offset(shipCenterX, shipCenterY - 22f)
+            beams.forEachIndexed { idx, b ->
+                val target = debrisList.find { it.id == b.targetDebrisId } ?: return@forEachIndexed
+                val start = emitters[idx % emitters.size]
                 val end = Offset(target.x * size.width, target.y * size.height)
-                val beamColor = if (b.isAuto) CrtGreen else FrostCyan
+                val beamColor = when {
+                    isPrismaticSkin -> Color(0xFFFF66E5)
+                    isBattleship -> BrassBright
+                    b.isAuto -> CrtGreen
+                    else -> FrostCyan
+                }
                 drawLine(
-                    color = beamColor.copy(alpha = 0.35f),
+                    color = beamColor.copy(alpha = 0.36f),
                     start = start,
                     end = end,
-                    strokeWidth = 10f,
+                    strokeWidth = 11f,
                     cap = StrokeCap.Round
                 )
                 drawLine(
@@ -486,7 +537,7 @@ private fun BridgeSalvageCanvas(
                     start = start,
                     end = end,
                     strokeWidth = 3.5f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 6f), phase = -tSec * 80f)
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 6f), phase = -tSec * 90f)
                 )
                 drawCircle(
                     color = beamColor,
@@ -503,9 +554,8 @@ private fun BridgeSalvageCanvas(
                 val dx = d.x * size.width
                 val dy = d.y * size.height
                 if (d.kind == 3) {
-                    // Subtle golden glow for Ancient Relic Chest
                     drawCircle(
-                        color = BrassGold.copy(alpha = 0.22f),
+                        color = BrassGold.copy(alpha = 0.24f),
                         radius = 28f,
                         center = Offset(dx, dy)
                     )
@@ -518,27 +568,136 @@ private fun BridgeSalvageCanvas(
                 )
             }
 
-            // Draw Rogue Trader Flagship sprite (normal or Golden Aquila Skin)
-            val flagshipSprite = PixelSpriteEngine.getFlagshipSprite(goldenAquilaSkin)
-            val shipScale = (size.width / 82f).coerceIn(3.8f, 6.0f)
-            // Engine thruster flicker
-            val flameH = 10f + (sin(tSec * 28f) * 4f)
-            drawRect(
-                color = if (goldenAquilaSkin) FrostCyan else FlameOrange,
-                topLeft = Offset(shipCenterX - 18f, shipCenterY + 24f),
-                size = androidx.compose.ui.geometry.Size(8f, flameH)
+            // ==================== MONUMENTAL GOTHIC CATHEDRAL WARSHIP (55%-75% WIDTH) ====================
+            // 1. Protective Energy Shield Halo (Golden for Battleship / Rainbow Prism for Prismatic Skin)
+            if (isPrismaticSkin || isBattleship || isCruiser) {
+                val rainbow = listOf(
+                    Color(0xFFFF3B6B), Color(0xFFFFB830), CrtGreen, FrostCyan, Color(0xFFC084FC), Color(0xFFFF66E5), Color(0xFFFF3B6B)
+                )
+                val haloBrush = if (isPrismaticSkin) {
+                    Brush.sweepGradient(rainbow.map { it.copy(alpha = 0.55f) }, center = Offset(shipCenterX, shipCenterY))
+                } else {
+                    Brush.radialGradient(
+                        listOf(trimPrimary.copy(alpha = 0.24f), Color.Transparent),
+                        center = Offset(shipCenterX, shipCenterY),
+                        radius = shipW * 0.62f
+                    )
+                }
+                drawOval(
+                    brush = haloBrush,
+                    topLeft = Offset(shipCenterX - shipW * 0.56f, shipCenterY - shipH * 0.58f),
+                    size = androidx.compose.ui.geometry.Size(shipW * 1.12f, shipH * 1.16f)
+                )
+                if (isPrismaticSkin || isBattleship) {
+                    rotate((tSec * 22f) % 360f, pivot = Offset(shipCenterX, shipCenterY)) {
+                        drawOval(
+                            brush = if (isPrismaticSkin) Brush.sweepGradient(rainbow) else Brush.linearGradient(listOf(BrassBright, Color.Transparent, BrassGold)),
+                            topLeft = Offset(shipCenterX - shipW * 0.54f, shipCenterY - shipH * 0.52f),
+                            size = androidx.compose.ui.geometry.Size(shipW * 1.08f, shipH * 1.04f),
+                            style = Stroke(width = if (isPrismaticSkin) 2.8f else 2f)
+                        )
+                    }
+                }
+            }
+
+            // 2. Pulsing Multi-Nozzle Plasma Thrusters along stern bottom
+            val nozzleCount = if (isBattleship) 5 else if (isCruiser) 4 else 2
+            for (n in 0 until nozzleCount) {
+                val frac = if (nozzleCount == 1) 0f else (n.toFloat() / (nozzleCount - 1) - 0.5f) * 0.68f
+                val nx = shipCenterX + frac * shipW
+                val flameH = (12f + sin(tSec * 26f + n * 1.3f) * 6f) * (if (isBattleship) 1.35f else 1f)
+                drawRect(
+                    color = engineGlow.copy(alpha = 0.45f),
+                    topLeft = Offset(nx - 8f, shipCenterY + shipH * 0.26f),
+                    size = androidx.compose.ui.geometry.Size(16f, flameH + 6f)
+                )
+                drawRect(
+                    color = Color.White,
+                    topLeft = Offset(nx - 3.5f, shipCenterY + shipH * 0.26f),
+                    size = androidx.compose.ui.geometry.Size(7f, flameH * 0.7f)
+                )
+            }
+
+            // 3. Lower Armored Cathedral Hull & Swept Armored Wings
+            val mainHull = Path().apply {
+                moveTo(shipCenterX, shipCenterY - shipH * 0.50f) // Armored Aquila Ram Prow
+                lineTo(shipCenterX + shipW * 0.16f, shipCenterY - shipH * 0.30f)
+                lineTo(shipCenterX + shipW * 0.48f, shipCenterY - shipH * 0.04f)
+                lineTo(shipCenterX + shipW * 0.42f, shipCenterY + shipH * 0.28f)
+                lineTo(shipCenterX + shipW * 0.18f, shipCenterY + shipH * 0.34f)
+                lineTo(shipCenterX - shipW * 0.18f, shipCenterY + shipH * 0.34f)
+                lineTo(shipCenterX - shipW * 0.42f, shipCenterY + shipH * 0.28f)
+                lineTo(shipCenterX - shipW * 0.48f, shipCenterY - shipH * 0.04f)
+                lineTo(shipCenterX - shipW * 0.16f, shipCenterY - shipH * 0.30f)
+                close()
+            }
+            drawPath(
+                mainHull,
+                brush = Brush.verticalGradient(
+                    listOf(hullPrimary.copy(alpha = 1f), Color(0xFF141821), ObsidianHull),
+                    startY = shipCenterY - shipH * 0.50f,
+                    endY = shipCenterY + shipH * 0.36f
+                )
             )
-            drawRect(
-                color = if (goldenAquilaSkin) FrostCyan else FlameOrange,
-                topLeft = Offset(shipCenterX + 10f, shipCenterY + 24f),
-                size = androidx.compose.ui.geometry.Size(8f, flameH)
-            )
-            drawPixelSprite(
-                sprite = flagshipSprite,
-                centerX = shipCenterX,
-                centerY = shipCenterY,
-                pixelScale = shipScale
-            )
+            drawPath(mainHull, color = trimPrimary, style = Stroke(width = if (isBattleship) 3.2f else 2.2f))
+
+            // 4. Multi-Tier Gothic Cathedral Superstructure & Spires
+            val spireCount = if (isBattleship) 5 else if (isCruiser) 3 else 1
+            for (s in 0 until spireCount) {
+                val offsetFrac = if (spireCount == 1) 0f else (s.toFloat() / (spireCount - 1) - 0.5f) * 0.52f
+                val sx = shipCenterX + offsetFrac * shipW
+                val spireH = shipH * (if (s == spireCount / 2) 0.46f else 0.30f)
+                val spireW = shipW * 0.065f
+                val spire = Path().apply {
+                    moveTo(sx, shipCenterY - spireH)
+                    lineTo(sx + spireW, shipCenterY + shipH * 0.10f)
+                    lineTo(sx - spireW, shipCenterY + shipH * 0.10f)
+                    close()
+                }
+                drawPath(spire, color = hullPrimary)
+                drawPath(spire, color = trimPrimary, style = Stroke(width = 1.6f))
+            }
+
+            // 5. Golden Aquila Wing Ornamentation on Prow + Illuminated Stained-Glass Ports
+            for (dir in listOf(-1f, 1f)) {
+                drawLine(
+                    color = trimPrimary,
+                    start = Offset(shipCenterX, shipCenterY - shipH * 0.22f),
+                    end = Offset(shipCenterX + dir * shipW * 0.36f, shipCenterY - shipH * 0.02f),
+                    strokeWidth = if (isBattleship) 3.6f else 2.4f
+                )
+                drawLine(
+                    color = trimPrimary.copy(alpha = 0.8f),
+                    start = Offset(shipCenterX, shipCenterY - shipH * 0.10f),
+                    end = Offset(shipCenterX + dir * shipW * 0.30f, shipCenterY + shipH * 0.08f),
+                    strokeWidth = 2f
+                )
+            }
+            // Lit gothic cathedral viewport windows along the broadside
+            val winCount = if (isBattleship) 9 else if (isCruiser) 7 else 5
+            for (wIdx in 0 until winCount) {
+                val wf = (wIdx.toFloat() / (winCount - 1) - 0.5f) * 0.64f
+                drawRect(
+                    color = if (isPrismaticSkin) FrostCyan else BrassBright,
+                    topLeft = Offset(shipCenterX + wf * shipW - 2.5f, shipCenterY + shipH * 0.04f),
+                    size = androidx.compose.ui.geometry.Size(5f, 8f)
+                )
+            }
+
+            // 6. Rotating Broadside Flak Turrets
+            val turretAngles = sin(tSec * 1.9f) * 0.45f
+            for (dir in listOf(-1f, 1f)) {
+                val tx = shipCenterX + dir * shipW * 0.28f
+                val ty = shipCenterY + shipH * 0.14f
+                drawCircle(trimPrimary, 7f, Offset(tx, ty))
+                drawLine(
+                    color = Color.White,
+                    start = Offset(tx, ty),
+                    end = Offset(tx + dir * 14f, ty - 10f + turretAngles * 12f),
+                    strokeWidth = 3f,
+                    cap = StrokeCap.Round
+                )
+            }
 
             // Draw floating pixel harvest numbers
             floatTexts.forEach { ft ->
@@ -553,18 +712,14 @@ private fun BridgeSalvageCanvas(
             }
         }
 
-        // Top-left status overlay (Manual Pain Point vs Auto-Servitor Bliss)
+        // Top-left status overlay (Auto-Servitor status)
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(ObsidianHull.copy(alpha = 0.82f))
-                .border(
-                    1.dp,
-                    if (autoServitorActive) CrtGreen else BrassGold,
-                    RoundedCornerShape(4.dp)
-                )
+                .background(ObsidianHull.copy(alpha = 0.84f))
+                .border(1.dp, if (autoServitorActive) CrtGreen else BrassGold, RoundedCornerShape(4.dp))
                 .clickable(enabled = !autoServitorOwned, onClick = onQuickUnlockAuto)
                 .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -578,22 +733,90 @@ private fun BridgeSalvageCanvas(
             Spacer(Modifier.width(5.dp))
             Text(
                 text = when {
-                    autoServitorOwned -> "机仆托管: 永久全自动打捞中"
-                    autoServitorActive -> "机仆租用体验中 (${rentRemainingSec}s)"
-                    else -> "手动点击漂浮残骸打捞 · 点此解锁全自动机仆"
+                    autoServitorOwned -> "机仆托管中 · ${shipSpec.shipClass.beamCount}道牵引"
+                    autoServitorActive -> "机仆租用中 (${rentRemainingSec}s)"
+                    else -> "点漂浮残骸打捞 · 点此开全自动"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = if (autoServitorActive) CrtGreen else BrassBright
             )
         }
 
-        if (goldenAquilaSkin) {
-            WaxSealBadge(
-                text = "黄金鹰徽号 +35%",
+        // Top-right Quick Entry: 【皇家船坞】 & 【✨AI战舰绘】
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-            )
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xDD2E0F40))
+                    .border(1.dp, Color(0xFFFF66C4), RoundedCornerShape(5.dp))
+                    .clickable(onClick = onAiGenerateShipArt)
+                    .testTag("bridge_ai_ship_art_button")
+                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = "AI战舰立绘", tint = Color(0xFFFF9DE0), modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("AI战舰绘", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFD6F0), fontWeight = FontWeight.Bold)
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(ObsidianHull.copy(alpha = 0.88f))
+                    .border(1.dp, BrassBright, RoundedCornerShape(5.dp))
+                    .clickable(onClick = onOpenShipDock)
+                    .testTag("bridge_open_ship_dock_button")
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.DirectionsBoat, contentDescription = "皇家船坞", tint = BrassBright, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("皇家船坞", style = MaterialTheme.typography.labelSmall, color = BrassBright, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Bottom-left Active Ship AI Art Thumbnail (if generated/uploaded) + Flagship Name Badge
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(8.dp)
+                .clickable(onClick = onOpenShipDock),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val cleanShipModel: Any? = customShipArtPath?.takeIf { it.isNotBlank() }?.let { raw ->
+                val p = raw.substringBefore("?t=")
+                if (p.startsWith("/")) File(p) else raw
+            }
+            if (cleanShipModel != null) {
+                AsyncImage(
+                    model = cleanShipModel,
+                    contentDescription = shipSpec.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(44.dp, 30.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(1.dp, shipSpec.trimColor, RoundedCornerShape(4.dp))
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ObsidianHull.copy(alpha = 0.82f))
+                    .border(1.dp, shipSpec.trimColor.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "${shipSpec.shortName} · ${activeSkin?.name ?: shipSpec.shipClass.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = shipSpec.trimColor,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

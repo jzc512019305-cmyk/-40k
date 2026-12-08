@@ -87,6 +87,19 @@ class GameRepository(private val context: Context) {
             if (state.customTemptressUri != null) {
                 put("customTemptressUri", state.customTemptressUri)
             }
+            // Turn 5: Custom Gemini Key, Warp Sweep, Fleet Ships & Skins
+            put("customGeminiApiKey", state.customGeminiApiKey)
+            put("warpPrivilegeOwned", state.warpPrivilegeOwned)
+            put("sweepTickets", state.sweepTickets)
+            put("dailyCrystalSweepBought", state.dailyCrystalSweepBought)
+            put("activeShipId", state.activeShipId)
+            if (state.activeSkinId != null) put("activeSkinId", state.activeSkinId)
+            val ownedShipsArr = JSONArray()
+            state.ownedShipIds.forEach { ownedShipsArr.put(it) }
+            put("ownedShipIds", ownedShipsArr)
+            val ownedSkinsArr = JSONArray()
+            state.ownedSkinIds.forEach { ownedSkinsArr.put(it) }
+            put("ownedSkinIds", ownedSkinsArr)
             // Manpower & Forge Auto
             put("manpower", state.manpower)
             put("permanentManpowerBonus", state.permanentManpowerBonus)
@@ -238,6 +251,7 @@ class GameRepository(private val context: Context) {
                     put("rewardKind", p.rewardKind.name)
                     put("rebateLabel", p.rebateLabel)
                     put("stonesReward", p.stonesReward)
+                    if (p.targetShipOrSkinId != null) put("targetShipOrSkinId", p.targetShipOrSkinId)
                 })
             }
         }
@@ -443,7 +457,8 @@ class GameRepository(private val context: Context) {
                     triggerType = tType,
                     rewardKind = rKind,
                     rebateLabel = p.optString("rebateLabel", "限时 800% 返利"),
-                    stonesReward = p.optLong("stonesReward", 1500L)
+                    stonesReward = p.optLong("stonesReward", 1500L),
+                    targetShipOrSkinId = p.optString("targetShipOrSkinId", "").ifBlank { null }
                 )
             } else null
         }
@@ -454,6 +469,31 @@ class GameRepository(private val context: Context) {
         val autoSmelt = runCatching {
             EquipRarity.valueOf(root.optString("autoSmeltBelowRarity", EquipRarity.BLUE.name))
         }.getOrDefault(EquipRarity.BLUE)
+
+        val ownedShips = mutableSetOf("rust_raider")
+        root.optJSONArray("ownedShipIds")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val sid = arr.optString(i)
+                if (ShipsData.shipsById.containsKey(sid)) ownedShips.add(sid)
+            }
+        }
+        val activeShip = root.optString("activeShipId", "rust_raider")
+            .takeIf { it in ownedShips } ?: "rust_raider"
+
+        val goldenLegacy = root.optBoolean("goldenAquilaSkinOwned", false)
+        val ownedSkins = mutableSetOf<String>()
+        root.optJSONArray("ownedSkinIds")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val skid = arr.optString(i)
+                if (ShipsData.skinsById.containsKey(skid)) ownedSkins.add(skid)
+            }
+        }
+        if (goldenLegacy) ownedSkins.add("golden_aquila")
+        val activeSkin = root.optString("activeSkinId", "").ifBlank { null }
+            ?.takeIf { it in ownedSkins }
+            ?: if (goldenLegacy && !root.has("activeSkinId")) "golden_aquila" else null
+
+        val maxDurabilityForShip = 2000 + (ShipsData.shipsById[activeShip]?.fleetDurabilityBonus ?: 0)
 
         return GameState(
             scrap = root.optLong("scrap", default.scrap),
@@ -469,6 +509,14 @@ class GameRepository(private val context: Context) {
             equipments = equipmentsList,
             equipGachaPity = root.optInt("equipGachaPity", 0),
             customTemptressUri = root.optString("customTemptressUri", "").ifBlank { null },
+            customGeminiApiKey = root.optString("customGeminiApiKey", ""),
+            warpPrivilegeOwned = root.optBoolean("warpPrivilegeOwned", false),
+            sweepTickets = root.optInt("sweepTickets", default.sweepTickets).coerceAtLeast(0),
+            dailyCrystalSweepBought = root.optInt("dailyCrystalSweepBought", 0).coerceAtLeast(0),
+            ownedShipIds = ownedShips,
+            activeShipId = activeShip,
+            ownedSkinIds = ownedSkins,
+            activeSkinId = activeSkin,
             manpower = root.optInt("manpower", default.manpower).coerceAtLeast(0),
             permanentManpowerBonus = root.optInt("permanentManpowerBonus", 0),
             manpowerRegenAccSec = root.optInt("manpowerRegenAccSec", 0),
@@ -490,7 +538,7 @@ class GameRepository(private val context: Context) {
             planetStages = planetStages,
             enemyKills = killsMap,
             claimedBestiaryRewards = claimedBestiary,
-            fleetDurability = root.optInt("fleetDurability", 2000).coerceIn(0, 2000),
+            fleetDurability = root.optInt("fleetDurability", maxDurabilityForShip).coerceIn(0, maxDurabilityForShip),
             sectorNodes = mergedNodes,
             unlockedSectorMax = root.optInt("unlockedSectorMax", 1).coerceIn(1, 3),
             selectedSector = root.optInt("selectedSector", 1).coerceIn(1, 3),
@@ -501,7 +549,7 @@ class GameRepository(private val context: Context) {
             autoServitorOwned = root.optBoolean("autoServitorOwned", false),
             autoServitorRentUntilMs = root.optLong("autoServitorRentUntilMs", 0L),
             firstChargeBought = root.optBoolean("firstChargeBought", false),
-            goldenAquilaSkinOwned = root.optBoolean("goldenAquilaSkinOwned", false),
+            goldenAquilaSkinOwned = goldenLegacy || "golden_aquila" in ownedSkins,
             totalSimulatedSpendRmb = root.optInt("totalSimulatedSpendRmb", 0),
             gachaPityCount = root.optInt("gachaPityCount", 0),
             serverDay = root.optInt("serverDay", 1),

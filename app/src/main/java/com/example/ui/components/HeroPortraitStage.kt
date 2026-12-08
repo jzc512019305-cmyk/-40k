@@ -31,7 +31,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -83,7 +85,9 @@ fun HeroPortraitStage(
     instance: HeroInstance,
     modifier: Modifier = Modifier,
     showImportButton: Boolean = true,
+    isAiGenerating: Boolean = false,
     onCustomPortraitPicked: ((String?) -> Unit)? = null,
+    onAiGeneratePortrait: (() -> Unit)? = null,
     onOpenArtStudio: (() -> Unit)? = null
 ) {
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -201,78 +205,115 @@ fun HeroPortraitStage(
             }
         }
 
-        // Top-right Photo Picker Import Local Portrait Button
+        // Top-right AI Generate + Photo Picker Import + Art Studio Buttons
         if (showImportButton && onCustomPortraitPicked != null) {
-            Row(
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                if (!instance.customPortraitUri.isNullOrBlank()) {
-                    Box(
+                if (onAiGeneratePortrait != null) {
+                    Row(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(ObsidianHull.copy(alpha = 0.85f))
-                            .border(1.dp, BrassDim, RoundedCornerShape(5.dp))
-                            .clickable { onCustomPortraitPicked(null) }
-                            .testTag("reset_portrait_button"),
-                        contentAlignment = Alignment.Center
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xDD2B0F3C))
+                            .border(1.2.dp, Color(0xFFFF66C4), RoundedCornerShape(6.dp))
+                            .clickable(enabled = !isAiGenerating) { onAiGeneratePortrait() }
+                            .testTag("hero_ai_generate_portrait_button")
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "恢复默认立绘",
-                            tint = Parchment,
-                            modifier = Modifier.size(18.dp)
+                        if (isAiGenerating) {
+                            CircularProgressIndicator(
+                                color = Color(0xFFFF9DE0),
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "AI一键生成立绘",
+                                tint = Color(0xFFFF9DE0),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isAiGenerating) "AI 绘制中..." else "✨ AI一键生成立绘",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFFD6F0),
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(ObsidianHull.copy(alpha = 0.85f))
-                        .border(1.dp, CrtGreen, RoundedCornerShape(5.dp))
-                        .clickable {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (!instance.customPortraitUri.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(ObsidianHull.copy(alpha = 0.85f))
+                                .border(1.dp, BrassDim, RoundedCornerShape(5.dp))
+                                .clickable { onCustomPortraitPicked(null) }
+                                .testTag("reset_portrait_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "恢复默认立绘",
+                                tint = Parchment,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
-                        .testTag("import_local_portrait_button")
-                        .padding(horizontal = 9.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AddPhotoAlternate,
-                        contentDescription = "导入本地立绘图片",
-                        tint = CrtGreen,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "换图",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CrtGreen,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (onOpenArtStudio != null) {
-                    Box(
+                    }
+                    Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
                             .background(ObsidianHull.copy(alpha = 0.85f))
-                            .border(1.dp, BrassGold, RoundedCornerShape(5.dp))
-                            .clickable(onClick = onOpenArtStudio)
-                            .testTag("open_art_studio_from_hero_button")
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center
+                            .border(1.dp, CrtGreen, RoundedCornerShape(5.dp))
+                            .clickable {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("import_local_portrait_button")
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.AddPhotoAlternate,
+                            contentDescription = "导入本地立绘图片",
+                            tint = CrtGreen,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
                         Text(
-                            text = "立绘工坊",
+                            text = "换图",
                             style = MaterialTheme.typography.labelSmall,
-                            color = BrassBright,
+                            color = CrtGreen,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                    if (onOpenArtStudio != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(ObsidianHull.copy(alpha = 0.85f))
+                                .border(1.dp, BrassGold, RoundedCornerShape(5.dp))
+                                .clickable(onClick = onOpenArtStudio)
+                                .testTag("open_art_studio_from_hero_button")
+                                .padding(horizontal = 7.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "工坊",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrassBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

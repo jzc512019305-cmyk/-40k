@@ -86,6 +86,8 @@ fun ImperialSupplyScreen(
     onEquipGachaPull: (Int) -> Unit,
     onTriggerLilithPack: (TemptationRewardKind) -> Unit,
     onOpenSmelter: () -> Unit,
+    onOpenShipDock: () -> Unit,
+    onExchangeSweepTicketsCrystal: () -> Unit,
     onClaimBattlePass: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -157,17 +159,24 @@ fun ImperialSupplyScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "抽券:${state.pullTickets} · 强化石:${state.starforgeStones} · 装备:${state.equipments.size}件",
+                            text = "抽券:${state.pullTickets} · 扫荡券:${state.sweepTickets} · 强化石:${state.starforgeStones}",
                             style = MaterialTheme.typography.labelSmall,
                             color = CrtGreen
                         )
                     }
-                    GothicActionButton(
-                        text = "基因熔炼炉",
-                        onClick = onOpenSmelter,
-                        isCrt = true,
-                        testTag = "supply_open_smelter_button"
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        GothicActionButton(
+                            text = "皇家船坞",
+                            onClick = onOpenShipDock,
+                            testTag = "supply_open_ship_dock_button"
+                        )
+                        GothicActionButton(
+                            text = "熔炼炉",
+                            onClick = onOpenSmelter,
+                            isCrt = true,
+                            testTag = "supply_open_smelter_button"
+                        )
+                    }
                 }
             }
         }
@@ -265,6 +274,69 @@ fun ImperialSupplyScreen(
                         onClick = { onTriggerLilithPack(TemptationRewardKind.FORBIDDEN_PRISMATIC_DEAL) },
                         isCrimson = true,
                         testTag = "supply_open_lilith_deal",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Warp Skip Privilege Card & Sweep Ticket Supply Card (v5)
+            item {
+                val warpUnlocked = state.hasWarpPrivilege
+                GothicCard(borderColor = if (warpUnlocked) CrtGreen else Color(0xFF66E3FF)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WaxSealBadge(text = "⚡ 曲速跃迁 & 扫荡补给")
+                        Text(
+                            text = if (warpUnlocked) {
+                                if (state.vipLevel >= 4 && !state.warpPrivilegeOwned) "VIP4 免费已激活" else "特权已永久激活"
+                            } else "VIP4免费 或 ¥30永久",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (warpUnlocked) CrtGreen else Color(0xFF66E3FF),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "曲速跃迁特权卡 · 跳过动画一键连推5关",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = BrassBright
+                    )
+                    Text(
+                        text = "• 解锁远征【⚡ 曲速秒过】与【⚡ 一键连推5关】高速刷关（战力≥推荐95%秒通）\n• 购买附赠：扫荡券 ×30 + 虚空晶 ×1,280 + 星铸强化石 ×3,000",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Parchment
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GothicActionButton(
+                            text = if (warpUnlocked) "✓ 曲速特权生效中" else "¥30 解锁曲速特权",
+                            onClick = { onTriggerLilithPack(TemptationRewardKind.WARP_PRIVILEGE_30) },
+                            enabled = !warpUnlocked,
+                            isCrimson = !warpUnlocked,
+                            testTag = "buy_warp_privilege_button",
+                            modifier = Modifier.weight(1.1f)
+                        )
+                        GothicActionButton(
+                            text = "¥12 扫荡包(20券+180兵)",
+                            onClick = { onTriggerLilithPack(TemptationRewardKind.SWEEP_PACK_12) },
+                            testTag = "buy_sweep_pack_12_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val leftCrystalBuy = (3 - state.dailyCrystalSweepBought).coerceAtLeast(0)
+                    GothicActionButton(
+                        text = "300 虚空晶限量兑换 5张扫荡券（今日剩 $leftCrystalBuy/3 · 现有 ${state.sweepTickets} 张）",
+                        onClick = onExchangeSweepTicketsCrystal,
+                        enabled = leftCrystalBuy > 0 && state.voidCrystals >= 300L,
+                        isCrt = true,
+                        testTag = "exchange_sweep_tickets_crystal_button",
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

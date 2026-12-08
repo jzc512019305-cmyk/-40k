@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -102,6 +103,8 @@ fun TemptationRechargeModal(
     popup: FlashOfferPopup,
     nowMs: Long,
     customTemptressUri: String?,
+    isAiGeneratingLilith: Boolean = false,
+    onAiGenerateLilith: () -> Unit = {},
     onCustomTemptressPicked: (Uri) -> Unit,
     onResetTemptressArt: () -> Unit,
     onOpenArtStudioForLilith: () -> Unit,
@@ -201,6 +204,16 @@ fun TemptationRechargeModal(
         TemptationRewardKind.MANPOWER_PACK_6 -> "• 紧急征兵：立得 +300 兵力 + 【帝国征兵令】×3\n• 额外附赠 虚空晶 ×${popup.crystalsReward}"
         TemptationRewardKind.MANPOWER_PACK_30 -> "• 无畏军团兵源箱：立得 +1,500 兵力 + 永久兵力上限 +50\n• 额外附赠 帝国征兵令 ×5 + 虚空晶 ×${popup.crystalsReward}"
         TemptationRewardKind.AUTO_FORGE_MONTHLY_68 -> "• 永久解锁【装备锻造炉·自动锻造 + 自动熔炼低品装备】特权\n• 立得 星铸强化石 ×${popup.stonesReward} + 虚空晶 ×${popup.crystalsReward}"
+        TemptationRewardKind.WARP_PRIVILEGE_30 -> "• 永久解锁【曲速跃迁秒过】+【一键连推5关】刷关特权\n• 立得【曲速扫荡券】×15 + 虚空晶 ×${popup.crystalsReward}"
+        TemptationRewardKind.SWEEP_PACK_12 -> "• 每日曲速补给：【曲速扫荡券】×20 + 兵力 +180\n• 额外附赠 虚空晶 ×${popup.crystalsReward}"
+        TemptationRewardKind.SHIP_PURCHASE -> {
+            val ship = popup.targetShipOrSkinId?.let { com.example.game.data.ShipsData.shipsById[it] }
+            "• 永久解锁旗舰【${ship?.name ?: "帝国主力战舰"}】并自动入坞\n• ${ship?.perkSummary ?: "全队战力与拾荒大幅跃升"} + 虚空晶 ×${popup.crystalsReward}"
+        }
+        TemptationRewardKind.SKIN_PURCHASE -> {
+            val skin = popup.targetShipOrSkinId?.let { com.example.game.data.ShipsData.skinsById[it] }
+            "• 永久解锁涂装【${skin?.name ?: "至尊涂装"}】（属性永久叠加）\n• ${skin?.perkSummary ?: "全局属性大幅加成"} + 虚空晶 ×${popup.crystalsReward}"
+        }
         TemptationRewardKind.HERO_SHARDS_PACK -> "• 【$heroName】碎片 ×${popup.shardsReward} + 1件随机史诗/传说装备\n• 星铸强化石 ×${popup.stonesReward} + 虚空晶 ×${popup.crystalsReward}"
     }
 
@@ -473,50 +486,89 @@ fun TemptationRechargeModal(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Prominent Center Button: One-Click Upload / Generate Lilith High-Res Portrait
+                    // Prominent Center Button: Direct One-Click AI Generate Lilith Portrait
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(horizontal = 12.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = Color(0xDD2B0D3F),
+                            color = Color(0xEE350E4B),
                             border = BorderStroke(1.5.dp, Brush.horizontalGradient(listOf(RoseNeon, BrassBright))),
                             modifier = Modifier
-                                .clickable { onOpenArtStudioForLilith() }
-                                .testTag("lilith_center_open_studio_button")
+                                .clickable(enabled = !isAiGeneratingLilith) { onAiGenerateLilith() }
+                                .testTag("lilith_center_ai_generate_button")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = "打开立绘工坊",
-                                    tint = BrassBright,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                                if (isAiGeneratingLilith) {
+                                    CircularProgressIndicator(
+                                        color = BrassBright,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = "AI一键生成莉莉丝立绘",
+                                        tint = BrassBright,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "一键上传 / 生成莉莉丝高清立绘",
+                                    text = if (isAiGeneratingLilith) "AI 正在绘制莉莉丝..." else "✨ AI 一键生成莉莉丝立绘",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFFFE4F3),
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
+                        Text(
+                            text = "或点此打开立绘工坊配置 API Key / 上传本地图",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = RoseGold,
+                            modifier = Modifier
+                                .clickable { onOpenArtStudioForLilith() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("lilith_center_open_studio_button")
+                        )
                     }
                 }
 
-                // Quick top-right local photo upload / reset buttons
+                // Quick top-right AI generate + local photo upload + reset buttons
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 6.dp, end = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC350E4B))
+                            .border(1.dp, BrassBright, CircleShape)
+                            .clickable(enabled = !isAiGeneratingLilith) { onAiGenerateLilith() }
+                            .testTag("lilith_top_ai_generate_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isAiGeneratingLilith) {
+                            CircularProgressIndicator(color = BrassBright, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "AI一键生成莉莉丝立绘",
+                                tint = BrassBright,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
                     if (cleanModel != null) {
                         Box(
                             modifier = Modifier

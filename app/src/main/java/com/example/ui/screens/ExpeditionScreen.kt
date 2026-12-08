@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import androidx.compose.ui.window.Dialog
 import com.example.game.data.EnemiesData
 import com.example.game.data.EquipmentData
 import com.example.game.data.HeroCatalog
@@ -67,10 +68,13 @@ import com.example.game.model.HeroInstance
 import com.example.game.model.HeroRarity
 import com.example.game.model.HeroTemplate
 import com.example.game.model.PlanetMilestoneTier
+import com.example.game.model.SweepResult
+import com.example.game.model.WarpBlitzBanner
 import com.example.game.pixel.PixelUnitRenderer
 import com.example.game.viewmodel.ActiveFactionAura
 import com.example.ui.components.ClickableChip
 import com.example.ui.components.CrtTerminalBox
+import com.example.ui.components.EquipmentArtCanvas
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.GothicCard
 import com.example.ui.components.HeroPortraitStage
@@ -95,7 +99,13 @@ fun ExpeditionScreen(
     state: GameState,
     squadPower: Int,
     activeAuras: List<ActiveFactionAura>,
+    warpBlitzBanner: WarpBlitzBanner,
+    sweepResult: SweepResult?,
     onLaunchBattle: () -> Unit,
+    onWarpInstantClear: () -> Unit,
+    onWarpPush5: () -> Unit,
+    onSweepPlanet: (times: Int) -> Unit,
+    onDismissSweepResult: () -> Unit,
     onSelectPlanet: (String) -> Unit,
     onClaimPlanetMilestone: (String, PlanetMilestoneTier) -> Unit,
     onOpenBestiary: () -> Unit,
@@ -203,6 +213,94 @@ fun ExpeditionScreen(
                         testTag = "launch_expedition_battle_button",
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                // Turn 5: Pay-to-Skip Warp Blitz & Sweep Panel
+                Spacer(Modifier.height(8.dp))
+                val recPower = PlanetsData.recommendedPowerForStage(currentPlanet, planetStage)
+                val warpUnlocked = state.hasWarpPrivilege
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(IronPanel)
+                        .border(1.dp, if (warpUnlocked) CrtGreen.copy(alpha = 0.7f) else BrassGold.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (warpUnlocked) "⚡ 曲速跃迁特权已激活 (推荐战力 $recPower)" else "🔒 曲速跃迁特权 (¥30 或 VIP4 免费)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (warpUnlocked) CrtGreen else BrassBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "扫荡券: ${state.sweepTickets}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FrostCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (warpBlitzBanner.active || warpBlitzBanner.stopReason != null) {
+                        CrtTerminalBox {
+                            Text(
+                                text = if (warpBlitzBanner.active) {
+                                    "> ⚡ 曲速连推战报：正在瞬灭第 ${warpBlitzBanner.currentStage} 关（已连破 ${warpBlitzBanner.stagesCleared} 关）..."
+                                } else {
+                                    "> ✦ 曲速连推结算：本次连破 ${warpBlitzBanner.stagesCleared} 关 · ${warpBlitzBanner.stopReason}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CrtGreen
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GothicActionButton(
+                            text = if (warpUnlocked) "⚡ 曲速秒过" else "🔒 曲速秒过",
+                            onClick = onWarpInstantClear,
+                            enabled = !warpBlitzBanner.active,
+                            isCrt = warpUnlocked,
+                            testTag = "warp_instant_clear_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                        GothicActionButton(
+                            text = if (warpUnlocked) "⚡ 一键连推5关" else "🔒 连推5关(¥30)",
+                            onClick = onWarpPush5,
+                            enabled = !warpBlitzBanner.active,
+                            isCrimson = !warpUnlocked,
+                            isCrt = warpUnlocked,
+                            testTag = "warp_push_5_button",
+                            modifier = Modifier.weight(1.15f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        GothicActionButton(
+                            text = "扫荡 ×5 (5券)",
+                            onClick = { onSweepPlanet(5) },
+                            enabled = planetStage > 1 && !warpBlitzBanner.active,
+                            testTag = "sweep_planet_5_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                        GothicActionButton(
+                            text = "扫荡 ×10 (10券)",
+                            onClick = { onSweepPlanet(10) },
+                            enabled = planetStage > 1 && !warpBlitzBanner.active,
+                            isCrt = planetStage > 1 && state.sweepTickets >= 10,
+                            testTag = "sweep_planet_10_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -488,6 +586,90 @@ fun ExpeditionScreen(
             onDismiss = { showPlanetSelector = false }
         )
     }
+
+    sweepResult?.let { res ->
+        SweepResultDialog(
+            result = res,
+            onDismiss = onDismissSweepResult
+        )
+    }
+}
+
+@Composable
+private fun SweepResultDialog(
+    result: SweepResult,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            color = com.example.ui.theme.SteelPlate,
+            border = BorderStroke(2.dp, BrassBright)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                WaxSealBadge(text = "⚡ 曲速扫荡 ×${result.times} 战利品总览")
+                Text(
+                    text = "${result.planetName} · 第 ${result.sweptStage} 关扫荡完成！",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = BrassBright,
+                    fontWeight = FontWeight.Bold
+                )
+                CrtTerminalBox {
+                    Text(
+                        text = "> 废铁 +${result.scrapGained} · 陶钢 +${result.ceramiteGained} · 燃料 +${result.fuelGained} · 淀粉 +${result.starchGained}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrtGreen
+                    )
+                    Text(
+                        text = "> 虚空晶 +${result.crystalsGained} · 商敕精粹 +${result.essenceGained} · 星铸强化石 +${result.stonesGained} · 基因 +${result.geneSamplesGained}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrassBright
+                    )
+                    Text(
+                        text = "> 肃清图鉴击杀数实时累加 +${result.totalEnemyKills} 名敌军！",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FrostCyan
+                    )
+                }
+                if (result.droppedEquipments.isNotEmpty()) {
+                    Text(
+                        text = "✦ 扫荡掉落军械 (${result.droppedEquipments.size} 件)：",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BrassBright,
+                        fontWeight = FontWeight.Bold
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(result.droppedEquipments, key = { it.uid }) { eq ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.width(64.dp)
+                            ) {
+                                EquipmentArtCanvas(item = eq, modifier = Modifier.size(54.dp))
+                                Text(
+                                    text = eq.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = eq.rarity.color,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                GothicActionButton(
+                    text = "全部收入货仓",
+                    onClick = onDismiss,
+                    isCrt = true,
+                    testTag = "sweep_result_confirm_button",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -673,6 +855,7 @@ private fun HeroRosterRow(
 fun HeroDetailOverlay(
     heroId: String,
     state: GameState,
+    isAiGenerating: Boolean = false,
     onStarUp: () -> Unit,
     onUpgradeWeapon: () -> Unit,
     onOneTapEquipBest8: () -> Unit,
@@ -683,6 +866,7 @@ fun HeroDetailOverlay(
     onUpgradeEquipOne: (String) -> Unit,
     onUpgradeEquipMax: (String) -> Unit,
     onCustomPortraitPicked: (String?) -> Unit,
+    onAiGeneratePortrait: () -> Unit = {},
     onOpenArtStudio: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -769,7 +953,9 @@ fun HeroDetailOverlay(
                         template = template,
                         instance = inst,
                         showImportButton = true,
+                        isAiGenerating = isAiGenerating,
                         onCustomPortraitPicked = onCustomPortraitPicked,
+                        onAiGeneratePortrait = onAiGeneratePortrait,
                         onOpenArtStudio = onOpenArtStudio,
                         modifier = Modifier.fillMaxSize()
                     )

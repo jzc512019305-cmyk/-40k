@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.game.data.AiArtGenerator
+import com.example.game.data.AiBatchProgress
 import com.example.game.data.ArtStorageManager
 import com.example.game.data.EnemiesData
 import com.example.game.data.EquipmentData
@@ -14,7 +16,8 @@ import com.example.game.data.PlanetsData
 import com.example.game.data.PortraitAiResult
 import com.example.game.data.PortraitPromptsData
 import com.example.game.data.SectorMapData
-import com.example.game.data.UnprovisionedPortraitAiRepository
+import com.example.game.data.ShipSpec
+import com.example.game.data.ShipsData
 import com.example.game.model.BestiarySealTier
 import com.example.game.model.CabinType
 import com.example.game.model.ChestOpenResult
@@ -33,12 +36,15 @@ import com.example.game.model.GameTab
 import com.example.game.model.HeroInstance
 import com.example.game.model.HeroRarity
 import com.example.game.model.OfflineReport
+import com.example.game.model.PlanetConfig
 import com.example.game.model.PlanetDropSpecialty
 import com.example.game.model.PlanetMilestoneTier
 import com.example.game.model.SectorBattleLog
 import com.example.game.model.SlgFaction
+import com.example.game.model.SweepResult
 import com.example.game.model.TemptationRewardKind
 import com.example.game.model.TemptationTriggerType
+import com.example.game.model.WarpBlitzBanner
 import org.json.JSONObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,6 +108,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _showCargoHold = MutableStateFlow(false)
     val showCargoHold: StateFlow<Boolean> = _showCargoHold.asStateFlow()
 
+    private val _showShipDock = MutableStateFlow(false)
+    val showShipDock: StateFlow<Boolean> = _showShipDock.asStateFlow()
+
+    private val _aiBatchProgress = MutableStateFlow(AiBatchProgress())
+    val aiBatchProgress: StateFlow<AiBatchProgress> = _aiBatchProgress.asStateFlow()
+
+    private val _generatingArtKey = MutableStateFlow<String?>(null)
+    val generatingArtKey: StateFlow<String?> = _generatingArtKey.asStateFlow()
+
+    private val _warpBlitzBanner = MutableStateFlow(WarpBlitzBanner())
+    val warpBlitzBanner: StateFlow<WarpBlitzBanner> = _warpBlitzBanner.asStateFlow()
+
+    private val _sweepResult = MutableStateFlow<SweepResult?>(null)
+    val sweepResult: StateFlow<SweepResult?> = _sweepResult.asStateFlow()
+
     private val _chestOpenResult = MutableStateFlow<ChestOpenResult?>(null)
     val chestOpenResult: StateFlow<ChestOpenResult?> = _chestOpenResult.asStateFlow()
 
@@ -117,7 +138,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _offlineReport = MutableStateFlow<OfflineReport?>(null)
     val offlineReport: StateFlow<OfflineReport?> = _offlineReport.asStateFlow()
 
-    private val portraitAiRepository = UnprovisionedPortraitAiRepository()
     private var tickCounter = 0
 
     init {
@@ -127,10 +147,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             val elapsedSec = ((now - loaded.lastSavedMs) / 1000L).coerceIn(0L, 12 * 3600L)
             if (elapsedSec >= 15L) {
                 val rates = computeProductionRates(loaded)
-                val sGain = (rates.scrapPerSec * elapsedSec).toLong()
-                val cGain = (rates.ceramitePerSec * elapsedSec).toLong()
-                val fGain = (rates.fuelPerSec * elapsedSec).toLong()
-                val stGain = (rates.starchPerSec * elapsedSec).toLong()
+                val offlineMult = 1.0 + loaded.fleetBonuses.offlineBonusPct / 100.0
+                val sGain = (rates.scrapPerSec * elapsedSec * offlineMult).toLong()
+                val cGain = (rates.ceramitePerSec * elapsedSec * offlineMult).toLong()
+                val fGain = (rates.fuelPerSec * elapsedSec * offlineMult).toLong()
+                val stGain = (rates.starchPerSec * elapsedSec * offlineMult).toLong()
                 val mpGain = (elapsedSec / loaded.manpowerRegenIntervalSec.coerceAtLeast(8)).toInt()
                 val updated = loaded.copy(
                     scrap = loaded.scrap + sGain,
@@ -160,8 +181,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { s ->
                     val rates = computeProductionRates(s)
                     val expiredPopup = s.activePopup?.takeIf { it.expiresAtMs > now }
-                    val newDurability = if (tickCounter % 5 == 0 && s.fleetDurability < 2000) {
-                        (s.fleetDurability + 12).coerceAtMost(2000)
+                    val maxDur = s.maxFleetDurability
+                    val newDurability = if (tickCounter % 5 == 0 && s.fleetDurability < maxDur) {
+                        (s.fleetDurability + 14).coerceAtMost(maxDur)
                     } else s.fleetDurability
 
                     // Natural Manpower Regeneration
@@ -223,6 +245,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun closeArtStudio() { _showArtStudio.value = false }
     fun toggleManpowerRecruit(show: Boolean) { _showManpowerRecruit.value = show }
     fun toggleCargoHold(show: Boolean) { _showCargoHold.value = show }
+    fun toggleShipDock(show: Boolean) { _showShipDock.value = show }
+    fun dismissSweepResult() { _sweepResult.value = null }
     fun dismissChestOpenResult() { _chestOpenResult.value = null }
     fun dismissGachaReveal() { _gachaReveal.value = null }
     fun dismissEquipGachaReveal() { _equipGachaReveal.value = null }
@@ -280,17 +304,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val bestiary = HeroCatalog.computeBestiaryGlobalBonus(state)
         val bestiarySalvageMult = 1.0 + bestiary.salvagePct / 100.0
         val celestial8Mult = if (EquipmentData.hasAnyCelestial8Set(state.equipments)) 2.0 else 1.0
-        val skinMult = if (state.goldenAquilaSkinOwned) 1.35 else 1.0
+        val fleet = state.fleetBonuses
+        val shipCabinMult = (1.0 + fleet.cabinProdPct / 100.0) * fleet.orderIncomeMult
         val sanctumHeroMult = 1.0 + computeCabinBonusPct(state, CabinType.BRIDGE_SANCTUM) / 100.0
         val foundryHeroMult = if (state.cabins[CabinType.GEAR_FOUNDRY]?.assignedHeroId == "cawlton") {
             1.0 + computeCabinBonusPct(state, CabinType.GEAR_FOUNDRY) / 100.0
         } else 1.0
         val starchHeroMult = 1.0 + computeCabinBonusPct(state, CabinType.STARCH_BAY) / 100.0
         val moraleMult = (0.75 + (state.morale / 200.0)) * (1.0 + (starchLvl - 1) * 0.06)
-        val globalMult = skinMult * celestial8Mult * bestiarySalvageMult * sanctumHeroMult * foundryHeroMult *
+        val globalMult = shipCabinMult * celestial8Mult * bestiarySalvageMult * sanctumHeroMult * foundryHeroMult *
             (1.0 + (sanctumLvl - 1) * 0.08) * moraleMult * (1.0 + (starchHeroMult - 1.0) * 0.5)
 
-        val tractorBonus = 1.0 + computeCabinBonusPct(state, CabinType.TRACTOR_ARRAY) / 100.0
+        val tractorBonus = (1.0 + computeCabinBonusPct(state, CabinType.TRACTOR_ARRAY) / 100.0) * fleet.salvageMult
         val forgeBonus = 1.0 + computeCabinBonusPct(state, CabinType.MACHINE_FORGE) / 100.0
         val fuelBonus = 1.0 + computeCabinBonusPct(state, CabinType.PROMETHIUM_REFINERY) / 100.0
 
@@ -311,35 +336,51 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         val tractorLvl = s.cabins[CabinType.TRACTOR_ARRAY]?.level ?: 1
         val bestiary = HeroCatalog.computeBestiaryGlobalBonus(s)
-        val skinMult = if (s.goldenAquilaSkinOwned) 1.35 else 1.0
+        val fleet = s.fleetBonuses
         val celestial8Mult = if (EquipmentData.hasAnyCelestial8Set(s.equipments)) 2.0 else 1.0
         val heroMult = 1.0 + computeCabinBonusPct(s, CabinType.TRACTOR_ARRAY) / 100.0
-        val totalMult = skinMult * celestial8Mult * heroMult * (1.0 + bestiary.salvagePct / 100.0) *
-            (1.0 + (tractorLvl - 1) * 0.15) * (if (isAuto) 1.15 else 1.0)
+        val isCrit = fleet.salvageCritPct > 0.0 && Random.nextDouble() * 100.0 < fleet.salvageCritPct
+        val critMult = if (isCrit) 2.0 else 1.0
+        val totalMult = fleet.salvageMult * celestial8Mult * heroMult * (1.0 + bestiary.salvagePct / 100.0) *
+            (1.0 + (tractorLvl - 1) * 0.15) * (if (isAuto) 1.15 else 1.0) * critMult
+
+        val effectiveKind = if (debrisKind != 3 && fleet.relicRatePct > 0.0 && Random.nextDouble() * 100.0 < fleet.relicRatePct * 0.25) {
+            3
+        } else debrisKind
+
+        val extraStones = if (fleet.salvageBonusStones && Random.nextFloat() < 0.35f) {
+            (18L * fleet.stoneDropMult).toLong()
+        } else 0L
 
         var label = ""
+        val critTag = if (isCrit) "暴击!" else ""
+        val stoneTag = if (extraStones > 0L) " +${extraStones}石" else ""
         _state.update { st ->
-            when (debrisKind) {
+            when (effectiveKind) {
                 0 -> {
                     val amt = (38 * totalMult).roundToInt().toLong()
-                    label = "+$amt 废铁"
-                    st.copy(scrap = st.scrap + amt)
+                    label = "${critTag}+$amt 废铁$stoneTag"
+                    st.copy(scrap = st.scrap + amt, starforgeStones = st.starforgeStones + extraStones)
                 }
                 1 -> {
                     val amt = (14 * totalMult).roundToInt().toLong()
-                    label = "+$amt 陶钢"
-                    st.copy(ceramite = st.ceramite + amt)
+                    label = "${critTag}+$amt 陶钢$stoneTag"
+                    st.copy(ceramite = st.ceramite + amt, starforgeStones = st.starforgeStones + extraStones)
                 }
                 2 -> {
                     val amt = (12 * totalMult).roundToInt().toLong()
-                    label = "+$amt 燃料"
-                    st.copy(fuel = st.fuel + amt)
+                    label = "${critTag}+$amt 燃料$stoneTag"
+                    st.copy(fuel = st.fuel + amt, starforgeStones = st.starforgeStones + extraStones)
                 }
                 else -> {
-                    val cry = (28 * (if (st.goldenAquilaSkinOwned) 1.35 else 1.0)).roundToInt().toLong()
+                    val cry = (28 * fleet.orderIncomeMult * critMult).roundToInt().toLong()
                     val scrapBonus = (50 * totalMult).roundToInt().toLong()
-                    label = "+$cry 虚空晶!"
-                    st.copy(voidCrystals = st.voidCrystals + cry, scrap = st.scrap + scrapBonus)
+                    label = "${critTag}+$cry 虚空晶!$stoneTag"
+                    st.copy(
+                        voidCrystals = st.voidCrystals + cry,
+                        scrap = st.scrap + scrapBonus,
+                        starforgeStones = st.starforgeStones + extraStones
+                    )
                 }
             }
         }
@@ -375,17 +416,27 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun foundryUnitCost(s: GameState): Pair<Long, Long> {
-        val discount = (1.0 - (computeCabinBonusPct(s, CabinType.GEAR_FOUNDRY) * 0.002).coerceAtMost(0.35))
-        return (180 * discount).toLong().coerceAtLeast(60L) to (45 * discount).toLong().coerceAtLeast(15L)
+        val fleetEff = s.fleetBonuses.foundryEfficiencyPct / 100.0
+        val discount = (1.0 - (computeCabinBonusPct(s, CabinType.GEAR_FOUNDRY) * 0.002 + fleetEff * 0.5).coerceAtMost(0.55))
+        return (180 * discount).toLong().coerceAtLeast(50L) to (45 * discount).toLong().coerceAtLeast(12L)
+    }
+
+    private fun rollForgeRarityWithFleet(foundryLvl: Int, s: GameState): EquipRarity {
+        val base = EquipmentData.rollForgeRarity(foundryLvl)
+        val highBonusPct = s.fleetBonuses.foundryHighRarityPct
+        if (highBonusPct > 0.0 && base.ordinal < EquipRarity.RED.ordinal && Random.nextDouble() * 100.0 < highBonusPct) {
+            return EquipRarity.entries[base.ordinal + 1]
+        }
+        return base
     }
 
     private fun runAutoForgeSingleTick(s: GameState): GameState {
         val (scrapCost, ceramiteCost) = foundryUnitCost(s)
         if (s.scrap < scrapCost || s.ceramite < ceramiteCost) return s
         val foundryLvl = s.cabins[CabinType.GEAR_FOUNDRY]?.level ?: 1
-        val rolledRarity = EquipmentData.rollForgeRarity(foundryLvl)
+        val rolledRarity = rollForgeRarityWithFleet(foundryLvl, s)
         val item = EquipmentData.generateEquipment(rarity = rolledRarity)
-        val baseStones = 25L + foundryLvl * 4L
+        val baseStones = ((25L + foundryLvl * 4L) * s.fleetBonuses.stoneDropMult).toLong()
         return if (rolledRarity.ordinal < s.autoSmeltBelowRarity.ordinal) {
             s.copy(
                 scrap = s.scrap - scrapCost,
@@ -413,7 +464,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         val foundryLvl = st.cabins[CabinType.GEAR_FOUNDRY]?.level ?: 1
         val allRolled = List(count) {
-            EquipmentData.generateEquipment(rarity = EquipmentData.rollForgeRarity(foundryLvl))
+            EquipmentData.generateEquipment(rarity = rollForgeRarityWithFleet(foundryLvl, st))
         }
         val autoSmelt = st.autoForgeMonthCardOwned && st.autoForgeEnabled
         val kept = mutableListOf<EquipmentItem>()
@@ -427,7 +478,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 kept.add(eq)
             }
         }
-        val byproductStones = count * (25L + foundryLvl * 4L)
+        val byproductStones = (count * (25L + foundryLvl * 4L) * st.fleetBonuses.stoneDropMult).toLong()
         val totalStones = byproductStones + smeltStones
 
         _state.update { cur ->
@@ -625,7 +676,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val auras = computeActiveAuras(state)
         val auraMult = 1.0 + auras.sumOf { if (it.tier >= 2) 0.16 else 0.08 }
         val sanctumBonus = 1.0 + ((state.cabins[CabinType.BRIDGE_SANCTUM]?.level ?: 1) - 1) * 0.05
-        return (rawPower * auraMult * sanctumBonus).toInt()
+        val fleet = state.fleetBonuses
+        val fleetCombatMult = 1.0 + (fleet.teamAtkPct + fleet.teamHpDefPct * 0.8 + fleet.teamCritDmgPct * 0.4 + fleet.teamFinalDmgPct * 1.1) / 100.0
+        return (rawPower * auraMult * sanctumBonus * fleetCombatMult).toInt()
     }
 
     fun computeActiveAuras(state: GameState): List<ActiveFactionAura> {
@@ -928,8 +981,135 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         persistAsync()
     }
 
-    suspend fun requestAiPortrait(artKey: String, prompt: String): PortraitAiResult {
-        return portraitAiRepository.generatePortrait(artKey, prompt)
+    fun saveCustomGeminiApiKey(key: String) {
+        val trimmed = key.trim()
+        _state.update { it.copy(customGeminiApiKey = trimmed) }
+        showToast(if (trimmed.isNotBlank()) "✓ Gemini API Key 已永久加密保存至本地存档！" else "已清除自定义 API Key")
+        persistAsync()
+    }
+
+    suspend fun requestAiPortrait(
+        artKey: String,
+        prompt: String,
+        aspectRatio: String = "3:4"
+    ): PortraitAiResult {
+        _generatingArtKey.value = artKey
+        return try {
+            val res = AiArtGenerator.generateAndSave(
+                context = getApplication(),
+                artKey = artKey,
+                prompt = prompt,
+                aspectRatio = aspectRatio,
+                userCustomKey = _state.value.customGeminiApiKey
+            )
+            if (res is PortraitAiResult.Success) {
+                applySavedArtPath(artKey, res.savedPath)
+                persistAsync()
+            }
+            res
+        } finally {
+            if (_generatingArtKey.value == artKey) {
+                _generatingArtKey.value = null
+            }
+        }
+    }
+
+    fun generateHeroAiPortrait(heroId: String) {
+        val template = HeroCatalog.heroById[heroId] ?: return
+        val artKey = "hero_$heroId"
+        if (_generatingArtKey.value != null) {
+            showToast("正在生成立绘，请稍候片刻...")
+            return
+        }
+        viewModelScope.launch {
+            showToast("✨ 正在调用 AI 绘制【${template.name}】哥特立绘...")
+            when (val res = requestAiPortrait(artKey, PortraitPromptsData.promptForHero(template), "3:4")) {
+                is PortraitAiResult.Success -> showToast("✦【${template.name}】高清立绘生成成功并已永久保存！")
+                is PortraitAiResult.Error -> showToast(res.message)
+            }
+        }
+    }
+
+    fun generateLilithAiPortrait() {
+        if (_generatingArtKey.value != null) {
+            showToast("正在生成立绘，请稍候片刻...")
+            return
+        }
+        viewModelScope.launch {
+            showToast("✨ 正在召唤 AI 绘制【靡音妖姬·莉莉丝】魅惑高清立绘...")
+            when (val res = requestAiPortrait(PortraitPromptsData.LILITH_ART_KEY, PortraitPromptsData.LILITH_PROMPT, "3:4")) {
+                is PortraitAiResult.Success -> showToast("♡ 莉莉丝高清立绘生成成功并已永久保存！")
+                is PortraitAiResult.Error -> showToast(res.message)
+            }
+        }
+    }
+
+    fun generateShipAiPortrait(ship: ShipSpec) {
+        if (_generatingArtKey.value != null) {
+            showToast("正在生成立绘，请稍候片刻...")
+            return
+        }
+        viewModelScope.launch {
+            showToast("✨ 正在绘制【${ship.shortName}】星际哥特战舰立绘...")
+            val artKey = ShipsData.artKeyForShip(ship.id)
+            when (val res = requestAiPortrait(artKey, PortraitPromptsData.promptForShip(ship), "16:9")) {
+                is PortraitAiResult.Success -> showToast("⚓【${ship.shortName}】战舰立绘生成成功并已永久保存！")
+                is PortraitAiResult.Error -> showToast(res.message)
+            }
+        }
+    }
+
+    fun generateActiveShipAiPortrait() {
+        generateShipAiPortrait(_state.value.fleetBonuses.activeShip)
+    }
+
+    fun batchGenerateCoreArt() {
+        if (_aiBatchProgress.value.active) return
+        val st = _state.value
+        val activeShip = st.fleetBonuses.activeShip
+        val goldAndRed = HeroesData.allHeroes.filter { it.rarity == HeroRarity.GOLD || it.rarity == HeroRarity.RED }
+        val tasks = buildList {
+            add(Triple(PortraitPromptsData.LILITH_ART_KEY, "靡音妖姬·莉莉丝", Pair(PortraitPromptsData.LILITH_PROMPT, "3:4")))
+            goldAndRed.forEach { h ->
+                add(Triple("hero_${h.id}", h.name, Pair(PortraitPromptsData.promptForHero(h), "3:4")))
+            }
+            add(Triple(ShipsData.artKeyForShip(activeShip.id), activeShip.shortName, Pair(PortraitPromptsData.promptForShip(activeShip), "16:9")))
+        }
+        viewModelScope.launch {
+            var successCount = 0
+            var failCount = 0
+            for ((idx, task) in tasks.withIndex()) {
+                val (key, label, promptPair) = task
+                _aiBatchProgress.value = AiBatchProgress(
+                    active = true,
+                    currentIndex = idx + 1,
+                    totalCount = tasks.size,
+                    currentLabel = label,
+                    activeKey = key
+                )
+                val res = requestAiPortrait(key, promptPair.first, promptPair.second)
+                when (res) {
+                    is PortraitAiResult.Success -> successCount++
+                    is PortraitAiResult.Error -> {
+                        failCount++
+                        if (res.message.contains("未检测到 Gemini API Key")) {
+                            showToast(res.message)
+                            break
+                        }
+                    }
+                }
+            }
+            _aiBatchProgress.value = AiBatchProgress(
+                active = false,
+                currentIndex = tasks.size,
+                totalCount = tasks.size,
+                currentLabel = "",
+                activeKey = null
+            )
+            if (successCount > 0) {
+                showToast("✦ 批量核心立绘生成完毕：成功 $successCount 张，失败 $failCount 张！")
+            }
+        }
     }
 
     private fun applySavedArtPath(artKey: String, savedPath: String) {
@@ -1331,6 +1511,34 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 rebateLabel = "限时 800% 至臻返利",
                 stonesReward = 20000L
             )
+            TemptationRewardKind.WARP_PRIVILEGE_30 -> buildFlashOffer(
+                id = "lilith_warp30_${System.currentTimeMillis()}",
+                title = "曲速跃迁特权卡 · 跳过战斗一键连推",
+                subtitle = "永久解锁【曲速秒过】与【一键连推5关】极速刷关！立得扫荡券 ×30 + 虚空晶 ×1,280！",
+                triggerReason = "远征·曲速跃迁特权卡",
+                heroId = "cassius",
+                shardsReward = 0,
+                crystalsReward = 1280,
+                priceRmb = 30,
+                triggerType = TemptationTriggerType.ARMAMENT_PACK,
+                rewardKind = TemptationRewardKind.WARP_PRIVILEGE_30,
+                rebateLabel = "VIP4免费 / ¥30永久特权",
+                stonesReward = 3000L
+            )
+            TemptationRewardKind.SWEEP_PACK_12 -> buildFlashOffer(
+                id = "lilith_sweep12_${System.currentTimeMillis()}",
+                title = "每日曲速扫荡补给包 · 刷图鉴神装必备",
+                subtitle = "立得【曲速扫荡券 ×20 + 军团兵力 +180 + 虚空晶 ×680】，疯狂横扫八大星球！",
+                triggerReason = "补给·¥12每日扫荡包",
+                heroId = "gore",
+                shardsReward = 0,
+                crystalsReward = 680,
+                priceRmb = 12,
+                triggerType = TemptationTriggerType.RESOURCE_SHORTAGE,
+                rewardKind = TemptationRewardKind.SWEEP_PACK_12,
+                rebateLabel = "超高性价比 1000% 返利",
+                stonesReward = 1500L
+            )
             else -> buildFlashOffer(
                 id = "lilith_forbidden_${System.currentTimeMillis()}",
                 title = "禁忌炫彩装备特惠 · 莉莉丝的秘密恩赐",
@@ -1390,7 +1598,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             showToast("当前没有可熔炼的多余${rarity.shortLabel}卡碎片")
             return
         }
-        val essenceGain = totalShardsSmelted.toLong() * rarity.smeltEssence
+        val essenceGain = (totalShardsSmelted.toLong() * rarity.smeltEssence * st.fleetBonuses.essenceYieldMult).toLong()
         _state.update { cur ->
             cur.copy(
                 heroes = updatedHeroes,
@@ -1591,6 +1799,470 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         persistAsync()
     }
 
+    // --- Turn 5: Warp Skip, 5-Stage Blitz & Sweep Engine ---
+
+    private data class StageDropPackage(
+        val crystals: Long,
+        val scrap: Long,
+        val ceramite: Long,
+        val fuel: Long,
+        val starch: Long,
+        val essence: Long,
+        val tickets: Int,
+        val genes: Long,
+        val stones: Long,
+        val gear: EquipmentItem,
+        val dropHeroId: String,
+        val dropShards: Int,
+        val killedEnemyIds: List<String>
+    )
+
+    private fun rollStageRewards(st: GameState, planet: PlanetConfig, pStage: Int): StageDropPackage {
+        val isBoss = pStage % 5 == 0
+        val bossMult = if (isBoss) 2.2 else 1.0
+        val stageTierMult = when {
+            pStage >= 100 -> 4.0
+            pStage >= 50 -> 2.4
+            else -> 1.0
+        }
+        val fleet = st.fleetBonuses
+        var rewardCrystals = ((140L + pStage * 22L) * bossMult).toLong()
+        var rewardScrap = ((240L + pStage * 48L) * bossMult).toLong()
+        var rewardCeramite = ((45L + pStage * 12L) * bossMult).toLong()
+        var rewardFuel = ((35L + pStage * 8L) * bossMult).toLong()
+        var rewardStarch = ((90L + pStage * 16L) * bossMult).toLong()
+        var rewardEssence = (18L * bossMult * stageTierMult * fleet.essenceYieldMult).toLong()
+        var rewardTickets = if (isBoss) 2 else 0
+        var rewardGenes = (35L * bossMult).toLong()
+        var bonusForgeStones = 0L
+
+        when (planet.specialty) {
+            PlanetDropSpecialty.FORGE_MATS -> {
+                rewardCeramite = (rewardCeramite * 1.8).toLong()
+                bonusForgeStones = (180L * stageTierMult).toLong()
+            }
+            PlanetDropSpecialty.STARCH_HP -> {
+                rewardScrap = (rewardScrap * 1.4).toLong()
+                rewardStarch = (rewardStarch * 2.2).toLong()
+            }
+            PlanetDropSpecialty.ESSENCE_TICKET -> {
+                rewardEssence = (rewardEssence * 2.0).toLong()
+                rewardTickets += 1
+            }
+            PlanetDropSpecialty.CRYSTAL_FUEL -> {
+                rewardCrystals = (rewardCrystals * 1.45).toLong()
+                rewardFuel = (rewardFuel * 2.0).toLong()
+            }
+            PlanetDropSpecialty.DOUBLE_SCRAP_CERAMITE -> {
+                rewardScrap *= 2
+                rewardCeramite *= 2
+            }
+            PlanetDropSpecialty.HERO_EXP_GENE -> rewardGenes *= 3
+            PlanetDropSpecialty.DOUBLE_ESSENCE_CHAOS -> {
+                rewardEssence *= 2
+                rewardCrystals = (rewardCrystals * 1.35).toLong()
+            }
+            PlanetDropSpecialty.ALL_RESOURCES_MAX -> {
+                rewardCrystals = (rewardCrystals * 1.75).toLong()
+                rewardScrap = (rewardScrap * 1.6).toLong()
+                rewardCeramite = (rewardCeramite * 1.6).toLong()
+                rewardEssence = (rewardEssence * 1.6).toLong()
+                rewardTickets += 1
+            }
+        }
+
+        val dropHero = HeroesData.allHeroes.filter { it.rarity != HeroRarity.RED }.random()
+        val dropShards = if (isBoss) 15 else 8
+        val dropStones = (((110L + pStage * 24L) * bossMult * stageTierMult).toLong() + bonusForgeStones) * fleet.stoneDropMult
+        val dropGearRarity = when {
+            isBoss && pStage >= 100 -> EquipRarity.RED
+            isBoss && pStage >= 50 -> EquipRarity.ORANGE
+            isBoss && pStage >= 10 -> EquipRarity.ORANGE
+            isBoss -> EquipRarity.PURPLE
+            pStage >= 50 && Random.nextFloat() < 0.35f -> EquipRarity.PURPLE
+            Random.nextFloat() < 0.35f -> EquipRarity.BLUE
+            else -> EquipRarity.GREEN
+        }
+        val droppedGear = EquipmentData.generateEquipment(rarity = dropGearRarity)
+        val waveIds = PlanetsData.generateWaveForStage(planet, pStage).map { it.id }
+
+        return StageDropPackage(
+            crystals = rewardCrystals,
+            scrap = rewardScrap,
+            ceramite = rewardCeramite,
+            fuel = rewardFuel,
+            starch = rewardStarch,
+            essence = rewardEssence,
+            tickets = rewardTickets,
+            genes = rewardGenes,
+            stones = dropStones.toLong(),
+            gear = droppedGear,
+            dropHeroId = dropHero.id,
+            dropShards = dropShards,
+            killedEnemyIds = waveIds
+        )
+    }
+
+    fun warpInstantClear() {
+        val st = _state.value
+        if (!st.hasWarpPrivilege) {
+            triggerLilithPack(TemptationRewardKind.WARP_PRIVILEGE_30)
+            return
+        }
+        val planet = PlanetsData.byId[st.selectedPlanetId] ?: PlanetsData.allPlanets.first()
+        val pStage = st.currentPlanetStage
+        val recPower = PlanetsData.recommendedPowerForStage(planet, pStage)
+        val myPower = computeSquadPower(st)
+        if (myPower < (recPower * 0.95).toInt()) {
+            showToast("战力不足以曲速碾压！需 ≥ ${(recPower * 0.95).toInt()}（当前 $myPower），请手动迎战或强化装备")
+            return
+        }
+        val mpCost = if (pStage % 5 == 0) 20 else 10
+        if (st.manpower < mpCost) {
+            _showManpowerRecruit.value = true
+            showToast("兵力不足（需 $mpCost 兵力），已打开【星区征兵署】！")
+            return
+        }
+        val pkg = rollStageRewards(st, planet, pStage)
+        _state.update { cur ->
+            val updatedKills = cur.enemyKills.toMutableMap()
+            pkg.killedEnemyIds.forEach { eid -> updatedKills[eid] = (updatedKills[eid] ?: 0) + 1 }
+            val updatedHeroes = cur.heroes.toMutableMap()
+            updatedHeroes[pkg.dropHeroId]?.let { h -> updatedHeroes[pkg.dropHeroId] = h.copy(shards = h.shards + pkg.dropShards) }
+            val updatedPlanets = cur.planetStages.toMutableMap()
+            updatedPlanets[planet.id] = pStage + 1
+            cur.copy(
+                manpower = (cur.manpower - mpCost).coerceAtLeast(0),
+                campaignStage = cur.campaignStage + 1,
+                planetStages = updatedPlanets,
+                enemyKills = updatedKills,
+                voidCrystals = cur.voidCrystals + pkg.crystals,
+                scrap = cur.scrap + pkg.scrap,
+                ceramite = cur.ceramite + pkg.ceramite,
+                fuel = cur.fuel + pkg.fuel,
+                starch = cur.starch + pkg.starch,
+                warrantEssence = cur.warrantEssence + pkg.essence,
+                pullTickets = cur.pullTickets + pkg.tickets,
+                geneSamples = cur.geneSamples + pkg.genes,
+                starforgeStones = cur.starforgeStones + pkg.stones,
+                equipments = cur.equipments + pkg.gear,
+                heroes = updatedHeroes
+            )
+        }
+        val msHit = PlanetMilestoneTier.entries.find { it.stageRequired == pStage }
+        val msHint = if (msHit != null) " ✦解锁【${msHit.headline}】里程碑！" else ""
+        showToast("⚡ 曲速秒过【${planet.name} 第${pStage}关】！晶+${pkg.crystals} / 石+${pkg.stones}$msHint")
+        persistAsync()
+    }
+
+    fun warpPush5Stages() {
+        val st0 = _state.value
+        if (!st0.hasWarpPrivilege) {
+            triggerLilithPack(TemptationRewardKind.WARP_PRIVILEGE_30)
+            return
+        }
+        if (_warpBlitzBanner.value.active) return
+
+        viewModelScope.launch {
+            var cleared = 0
+            var stopReason: String? = null
+            var totalCrystals = 0L
+            var totalStones = 0L
+
+            for (step in 1..5) {
+                val cur = _state.value
+                val planet = PlanetsData.byId[cur.selectedPlanetId] ?: PlanetsData.allPlanets.first()
+                val pStage = cur.currentPlanetStage
+                val recPower = PlanetsData.recommendedPowerForStage(planet, pStage)
+                val myPower = computeSquadPower(cur)
+                if (myPower < (recPower * 0.95).toInt()) {
+                    stopReason = "第${pStage}关战力不足(需${(recPower * 0.95).toInt()})"
+                    break
+                }
+                val mpCost = if (pStage % 5 == 0) 20 else 10
+                if (cur.manpower < mpCost) {
+                    stopReason = "兵力耗尽（需 $mpCost 兵力）"
+                    break
+                }
+
+                _warpBlitzBanner.value = WarpBlitzBanner(
+                    active = true,
+                    currentStage = pStage,
+                    stagesCleared = cleared,
+                    stopReason = null
+                )
+                delay(250L)
+
+                val pkg = rollStageRewards(cur, planet, pStage)
+                totalCrystals += pkg.crystals
+                totalStones += pkg.stones
+                cleared++
+
+                _state.update { s ->
+                    val updatedKills = s.enemyKills.toMutableMap()
+                    pkg.killedEnemyIds.forEach { eid -> updatedKills[eid] = (updatedKills[eid] ?: 0) + 1 }
+                    val updatedHeroes = s.heroes.toMutableMap()
+                    updatedHeroes[pkg.dropHeroId]?.let { h -> updatedHeroes[pkg.dropHeroId] = h.copy(shards = h.shards + pkg.dropShards) }
+                    val updatedPlanets = s.planetStages.toMutableMap()
+                    updatedPlanets[planet.id] = pStage + 1
+                    s.copy(
+                        manpower = (s.manpower - mpCost).coerceAtLeast(0),
+                        campaignStage = s.campaignStage + 1,
+                        planetStages = updatedPlanets,
+                        enemyKills = updatedKills,
+                        voidCrystals = s.voidCrystals + pkg.crystals,
+                        scrap = s.scrap + pkg.scrap,
+                        ceramite = s.ceramite + pkg.ceramite,
+                        fuel = s.fuel + pkg.fuel,
+                        starch = s.starch + pkg.starch,
+                        warrantEssence = s.warrantEssence + pkg.essence,
+                        pullTickets = s.pullTickets + pkg.tickets,
+                        geneSamples = s.geneSamples + pkg.genes,
+                        starforgeStones = s.starforgeStones + pkg.stones,
+                        equipments = s.equipments + pkg.gear,
+                        heroes = updatedHeroes
+                    )
+                }
+
+                if (pStage in listOf(50, 100, 150, 200)) {
+                    stopReason = "抵达第${pStage}关里程碑大奖！"
+                    break
+                }
+            }
+
+            _warpBlitzBanner.value = WarpBlitzBanner(
+                active = false,
+                currentStage = _state.value.currentPlanetStage,
+                stagesCleared = cleared,
+                stopReason = stopReason
+            )
+            if (cleared == 0) {
+                showToast("连推中止：${stopReason ?: "条件不足"}")
+                if (stopReason?.contains("兵力") == true) _showManpowerRecruit.value = true
+            } else {
+                val note = if (stopReason != null) "（$stopReason）" else ""
+                showToast("⚡ 一键曲速连推 $cleared 关完成！共获虚空晶 +$totalCrystals · 强化石 +$totalStones$note")
+                persistAsync()
+            }
+        }
+    }
+
+    fun sweepCurrentPlanet(times: Int) {
+        val st = _state.value
+        val planet = PlanetsData.byId[st.selectedPlanetId] ?: PlanetsData.allPlanets.first()
+        val sweptStage = st.currentPlanetStage - 1
+        if (sweptStage < 1) {
+            showToast("请先通关【${planet.name}】第 1 关后即可解锁曲速扫荡！")
+            return
+        }
+        if (st.sweepTickets < times) {
+            showToast("曲速扫荡券不足（需 $times 张，当前 ${st.sweepTickets} 张）！")
+            triggerLilithPack(TemptationRewardKind.SWEEP_PACK_12)
+            return
+        }
+        val mpCost = times * 5
+        if (st.manpower < mpCost) {
+            _showManpowerRecruit.value = true
+            showToast("兵力不足（扫荡 ×$times 需 $mpCost 兵力），已打开【星区征兵署】！")
+            return
+        }
+
+        var totalScrap = 0L
+        var totalCeramite = 0L
+        var totalFuel = 0L
+        var totalStarch = 0L
+        var totalCrystals = 0L
+        var totalEssence = 0L
+        var totalStones = 0L
+        var totalGenes = 0L
+        var totalKills = 0
+        val killedAll = mutableListOf<String>()
+        val equips = mutableListOf<EquipmentItem>()
+
+        repeat(times) {
+            val pkg = rollStageRewards(st, planet, sweptStage)
+            totalScrap += pkg.scrap
+            totalCeramite += pkg.ceramite
+            totalFuel += pkg.fuel
+            totalStarch += pkg.starch
+            totalCrystals += (pkg.crystals * 0.45).toLong().coerceAtLeast(25L)
+            totalEssence += pkg.essence
+            totalStones += pkg.stones
+            totalGenes += pkg.genes
+            killedAll.addAll(pkg.killedEnemyIds)
+            totalKills += pkg.killedEnemyIds.size
+            if (Random.nextFloat() < 0.65f) {
+                equips.add(pkg.gear)
+            }
+        }
+
+        _state.update { cur ->
+            val updatedKills = cur.enemyKills.toMutableMap()
+            killedAll.forEach { eid -> updatedKills[eid] = (updatedKills[eid] ?: 0) + 1 }
+            cur.copy(
+                sweepTickets = (cur.sweepTickets - times).coerceAtLeast(0),
+                manpower = (cur.manpower - mpCost).coerceAtLeast(0),
+                enemyKills = updatedKills,
+                scrap = cur.scrap + totalScrap,
+                ceramite = cur.ceramite + totalCeramite,
+                fuel = cur.fuel + totalFuel,
+                starch = cur.starch + totalStarch,
+                voidCrystals = cur.voidCrystals + totalCrystals,
+                warrantEssence = cur.warrantEssence + totalEssence,
+                starforgeStones = cur.starforgeStones + totalStones,
+                geneSamples = cur.geneSamples + totalGenes,
+                equipments = cur.equipments + equips
+            )
+        }
+        _sweepResult.value = SweepResult(
+            planetName = planet.name,
+            sweptStage = sweptStage,
+            times = times,
+            scrapGained = totalScrap,
+            ceramiteGained = totalCeramite,
+            fuelGained = totalFuel,
+            starchGained = totalStarch,
+            crystalsGained = totalCrystals,
+            essenceGained = totalEssence,
+            stonesGained = totalStones,
+            geneSamplesGained = totalGenes,
+            totalEnemyKills = totalKills,
+            droppedEquipments = equips
+        )
+        persistAsync()
+    }
+
+    fun exchangeSweepTicketsWithCrystals() {
+        val st = _state.value
+        if (st.dailyCrystalSweepBought >= 3) {
+            showToast("今日虚空晶兑换扫荡券已达上限（3/3）")
+            return
+        }
+        if (st.voidCrystals < 300L) {
+            showToast("虚空晶不足（需要 300 虚空晶）")
+            return
+        }
+        _state.update { cur ->
+            cur.copy(
+                voidCrystals = cur.voidCrystals - 300L,
+                sweepTickets = cur.sweepTickets + 5,
+                dailyCrystalSweepBought = cur.dailyCrystalSweepBought + 1
+            )
+        }
+        showToast("兑换成功！获得【曲速扫荡券】×5（现有 ${_state.value.sweepTickets} 张）")
+        persistAsync()
+    }
+
+    // --- Turn 5: Royal Starport Ship Dock (6 Warships + 4 Stacking Skins) ---
+
+    fun equipShip(shipId: String) {
+        val st = _state.value
+        if (shipId !in st.ownedShipIds) return
+        val spec = ShipsData.shipsById[shipId] ?: return
+        _state.update { cur ->
+            val next = cur.copy(activeShipId = shipId)
+            next.copy(fleetDurability = next.maxFleetDurability)
+        }
+        showToast("⚓ 旗舰切换为【${spec.name}】！${spec.shipClass.beamCount}道牵引钩与专属特性生效！")
+        persistAsync()
+    }
+
+    fun unlockShipFreeOrResource(shipId: String) {
+        val st = _state.value
+        if (shipId in st.ownedShipIds) {
+            equipShip(shipId)
+            return
+        }
+        val spec = ShipsData.shipsById[shipId] ?: return
+        val playerSectorScore = st.sectorNodes.filter { it.captured }.sumOf { it.score }
+        if (spec.requiresSectorScore != null && playerSectorScore < spec.requiresSectorScore) {
+            showToast("需星域商盟积分 ≥ ${spec.requiresSectorScore}（当前 $playerSectorScore）")
+            return
+        }
+        if (spec.requiresSector2 && st.unlockedSectorMax < 2) {
+            showToast("需先攻占并解锁【第2星区】！")
+            return
+        }
+        if (spec.requiresTotalSpendRmb != null && st.totalSimulatedSpendRmb < spec.requiresTotalSpendRmb) {
+            showToast("需累计充值 ≥ ¥${spec.requiresTotalSpendRmb}（当前 ¥${st.totalSimulatedSpendRmb}），或可直接模拟购买")
+            return
+        }
+        val scrapNeed = spec.scrapCost ?: 0L
+        val crystalNeed = spec.crystalCost ?: 0L
+        if (st.scrap < scrapNeed || st.voidCrystals < crystalNeed) {
+            showToast("资源不足：需 ${scrapNeed}废铁 / ${crystalNeed}虚空晶")
+            return
+        }
+        _state.update { cur ->
+            val next = cur.copy(
+                scrap = cur.scrap - scrapNeed,
+                voidCrystals = cur.voidCrystals - crystalNeed,
+                ownedShipIds = cur.ownedShipIds + shipId,
+                activeShipId = shipId
+            )
+            next.copy(fleetDurability = next.maxFleetDurability)
+        }
+        showToast("⚓ 成功建造并换装【${spec.name}】！舰桥外观与全舰战力飞跃！")
+        persistAsync()
+    }
+
+    fun buyShipSandboxRmb(shipId: String) {
+        val spec = ShipsData.shipsById[shipId] ?: return
+        val price = spec.priceRmb ?: return
+        _showShipDock.value = false
+        val popup = buildFlashOffer(
+            id = "lilith_ship_${shipId}_${System.currentTimeMillis()}",
+            title = "皇家船坞直购 · ${spec.name}",
+            subtitle = "即刻列装【${spec.shipClass.label}】${spec.perkSummary}！附赠虚空晶与强化石！",
+            triggerReason = "皇家船坞·战舰直购",
+            heroId = if (shipId == "celestial_glory") "valdor" else "cassius",
+            shardsReward = 0,
+            crystalsReward = price * 20,
+            priceRmb = price,
+            triggerType = TemptationTriggerType.ARMAMENT_PACK,
+            rewardKind = TemptationRewardKind.SHIP_PURCHASE,
+            rebateLabel = "旗舰列装 1000% 返利",
+            stonesReward = price * 60L,
+            targetShipOrSkinId = shipId
+        )
+        _state.update { it.copy(activePopup = popup) }
+    }
+
+    fun equipSkin(skinId: String?) {
+        val st = _state.value
+        if (skinId != null && skinId !in st.ownedSkinIds) return
+        _state.update { it.copy(activeSkinId = skinId) }
+        val name = skinId?.let { ShipsData.skinsById[it]?.name } ?: "舰体原色涂装"
+        showToast("✦ 旗舰外装已切换为【$name】（所有已拥有船皮属性均永久叠加生效！）")
+        persistAsync()
+    }
+
+    fun buySkinSandboxRmb(skinId: String) {
+        val skin = ShipsData.skinsById[skinId] ?: return
+        if (skinId == "golden_aquila" && !_state.value.firstChargeBought) {
+            _showShipDock.value = false
+            buyFirstChargeSandbox()
+            return
+        }
+        _showShipDock.value = false
+        val popup = buildFlashOffer(
+            id = "lilith_skin_${skinId}_${System.currentTimeMillis()}",
+            title = "旗舰传奇涂装 · ${skin.name}",
+            subtitle = "拥有即永久全局叠加生效：${skin.perkSummary}！附赠虚空晶与星铸强化石！",
+            triggerReason = "皇家船坞·涂装契约",
+            heroId = if (skin.isPrismatic) "lanbo" else "tielong",
+            shardsReward = 0,
+            crystalsReward = skin.priceRmb * 18,
+            priceRmb = skin.priceRmb,
+            triggerType = TemptationTriggerType.ARMAMENT_PACK,
+            rewardKind = TemptationRewardKind.SKIN_PURCHASE,
+            rebateLabel = "永久全局叠加 900% 返利",
+            stonesReward = skin.priceRmb * 50L,
+            targetShipOrSkinId = skinId
+        )
+        _state.update { it.copy(activePopup = popup) }
+    }
+
     // --- Bestiary 4-Tier Achievements ---
 
     fun claimBestiarySeal(enemyId: String, tier: BestiarySealTier) {
@@ -1667,7 +2339,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 fuel = cur.fuel + 120,
                 starch = cur.starch + 400,
                 manpower = cur.manpower + 25,
-                fleetDurability = (cur.fleetDurability + 300).coerceAtMost(2000)
+                fleetDurability = (cur.fleetDurability + 300).coerceAtMost(cur.maxFleetDurability)
             )
         }
         showToast("商盟互助生效！兵力+25 / 废铁+650 / 淀粉+400 / 耐久+300")
@@ -1730,7 +2402,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val debuffMult = if (st.isFleetDebuffed) 0.75 else 1.0
         val primeMult = if (st.primeTimeSiegeActive) 1.25 else 1.0
         val blitzMult = if (isBlitz && node.currentGarrison <= 200) 3.0 else 1.0
-        val damage = ((130 + squadPower / 95.0) * debuffMult * primeMult * blitzMult).roundToInt()
+        val shipSiegeMult = 1.0 + st.fleetBonuses.slgSiegeBonusPct / 100.0
+        val damage = ((130 + squadPower / 95.0) * debuffMult * primeMult * blitzMult * shipSiegeMult).roundToInt()
 
         val remaining = (node.currentGarrison - damage).coerceAtLeast(0)
         val nowCaptured = remaining == 0
@@ -1942,7 +2615,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun repairFleetDurability() {
         val st = _state.value
-        if (st.fleetDurability >= 2000) {
+        val maxDur = st.maxFleetDurability
+        if (st.fleetDurability >= maxDur) {
             showToast("旗舰与护航舰队耐久已满！")
             return
         }
@@ -1953,7 +2627,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { cur ->
             cur.copy(
                 scrap = cur.scrap - 180L,
-                fleetDurability = (cur.fleetDurability + 650).coerceAtMost(2000)
+                fleetDurability = (cur.fleetDurability + 650).coerceAtMost(cur.maxFleetDurability)
             )
         }
         showToast("舰队紧急修缮完成！耐久度大幅恢复")
@@ -1976,6 +2650,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             cur.copy(
                 firstChargeBought = true,
                 goldenAquilaSkinOwned = true,
+                ownedSkinIds = cur.ownedSkinIds + "golden_aquila",
+                activeSkinId = cur.activeSkinId ?: "golden_aquila",
                 totalSimulatedSpendRmb = cur.totalSimulatedSpendRmb + 6,
                 voidCrystals = cur.voidCrystals + 680,
                 heroes = updated
@@ -2052,12 +2728,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             )
             TemptationRewardKind.MANPOWER_PACK_6,
             TemptationRewardKind.MANPOWER_PACK_30,
-            TemptationRewardKind.AUTO_FORGE_MONTHLY_68 -> emptyList()
+            TemptationRewardKind.AUTO_FORGE_MONTHLY_68,
+            TemptationRewardKind.WARP_PRIVILEGE_30,
+            TemptationRewardKind.SWEEP_PACK_12,
+            TemptationRewardKind.SHIP_PURCHASE,
+            TemptationRewardKind.SKIN_PURCHASE -> emptyList()
         }
 
         val mpAdd = when (popup.rewardKind) {
             TemptationRewardKind.MANPOWER_PACK_6 -> 300
             TemptationRewardKind.MANPOWER_PACK_30 -> 1500
+            TemptationRewardKind.SWEEP_PACK_12 -> 180
             else -> 0
         }
         val permMpAdd = if (popup.rewardKind == TemptationRewardKind.MANPOWER_PACK_30) 50 else 0
@@ -2066,7 +2747,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             TemptationRewardKind.MANPOWER_PACK_30 -> 8
             else -> 0
         }
+        val sweepTicketsAdd = when (popup.rewardKind) {
+            TemptationRewardKind.WARP_PRIVILEGE_30 -> 30
+            TemptationRewardKind.SWEEP_PACK_12 -> 20
+            else -> 0
+        }
         val unlockAutoForge = popup.rewardKind == TemptationRewardKind.AUTO_FORGE_MONTHLY_68
+        val unlockWarp = popup.rewardKind == TemptationRewardKind.WARP_PRIVILEGE_30
+        val boughtShipId = if (popup.rewardKind == TemptationRewardKind.SHIP_PURCHASE) popup.targetShipOrSkinId else null
+        val boughtSkinId = if (popup.rewardKind == TemptationRewardKind.SKIN_PURCHASE) popup.targetShipOrSkinId else null
 
         _state.update { cur ->
             val updated = cur.heroes.toMutableMap()
@@ -2078,7 +2767,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     shards = inst.shards + popup.shardsReward
                 )
             }
-            cur.copy(
+            val nextOwnedShips = if (boughtShipId != null) cur.ownedShipIds + boughtShipId else cur.ownedShipIds
+            val nextActiveShip = boughtShipId ?: cur.activeShipId
+            val nextOwnedSkins = if (boughtSkinId != null) cur.ownedSkinIds + boughtSkinId else cur.ownedSkinIds
+            val nextActiveSkin = boughtSkinId ?: cur.activeSkinId
+            val nextState = cur.copy(
                 heroes = updated,
                 equipments = cur.equipments + newEquipments,
                 starforgeStones = cur.starforgeStones + popup.stonesReward,
@@ -2086,17 +2779,29 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 manpower = cur.manpower + mpAdd,
                 permanentManpowerBonus = cur.permanentManpowerBonus + permMpAdd,
                 recruitmentOrders = cur.recruitmentOrders + ordersAdd,
+                sweepTickets = cur.sweepTickets + sweepTicketsAdd,
+                warpPrivilegeOwned = cur.warpPrivilegeOwned || unlockWarp,
                 autoForgeMonthCardOwned = cur.autoForgeMonthCardOwned || unlockAutoForge,
                 autoForgeEnabled = if (unlockAutoForge) true else cur.autoForgeEnabled,
+                ownedShipIds = nextOwnedShips,
+                activeShipId = nextActiveShip,
+                ownedSkinIds = nextOwnedSkins,
+                activeSkinId = nextActiveSkin,
+                goldenAquilaSkinOwned = cur.goldenAquilaSkinOwned || ("golden_aquila" in nextOwnedSkins),
                 totalSimulatedSpendRmb = cur.totalSimulatedSpendRmb + popup.priceRmb,
                 activePopup = null,
                 purchasedOfferIds = cur.purchasedOfferIds + popup.id
             )
+            if (boughtShipId != null) nextState.copy(fleetDurability = nextState.maxFleetDurability) else nextState
         }
         val toastDetail = when (popup.rewardKind) {
             TemptationRewardKind.MANPOWER_PACK_6 -> "兵力 +300 & 征兵令 ×3 & 虚空晶 +${popup.crystalsReward}！"
             TemptationRewardKind.MANPOWER_PACK_30 -> "兵力 +1500 & 永久兵力上限 +50 & 征兵令 ×8！"
             TemptationRewardKind.AUTO_FORGE_MONTHLY_68 -> "已永久解锁【机魂自动连续锻造 + 自动分解】月卡特权！"
+            TemptationRewardKind.WARP_PRIVILEGE_30 -> "已永久激活【曲速跃迁秒过 + 连推5关】特权 + 扫荡券×30！"
+            TemptationRewardKind.SWEEP_PACK_12 -> "曲速扫荡券 +20 & 兵力 +180 & 虚空晶 +${popup.crystalsReward}！"
+            TemptationRewardKind.SHIP_PURCHASE -> "皇家旗舰【${ShipsData.shipsById[boughtShipId]?.name ?: "新战舰"}】已列装舰桥！"
+            TemptationRewardKind.SKIN_PURCHASE -> "传奇船皮【${ShipsData.skinsById[boughtSkinId]?.name ?: "新涂装"}】已永久叠加生效！"
             else -> {
                 val extraMsg = if (popup.shardsReward > 0) "${heroName}碎片×${popup.shardsReward} + " else ""
                 "${extraMsg}${newEquipments.size}件绝世装备 & 强化石+${popup.stonesReward}！"
@@ -2469,6 +3174,57 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _showGmPanel.value = false
     }
 
+    // --- Turn 5 GM Commands ---
+
+    fun gmUnlockAllShipsAndSkins() {
+        _state.update { cur ->
+            val allShipIds = ShipsData.allShips.map { it.id }.toSet()
+            val allSkinIds = ShipsData.allSkins.map { it.id }.toSet()
+            val next = cur.copy(
+                ownedShipIds = allShipIds,
+                activeShipId = "celestial_glory",
+                ownedSkinIds = allSkinIds,
+                activeSkinId = "prismatic_sovereign",
+                goldenAquilaSkinOwned = true
+            )
+            next.copy(fleetDurability = next.maxFleetDurability)
+        }
+        showToast("[GM] 已解锁全部 6 艘战舰 + 4 款船皮，自动换装【圣天荣耀级·炫彩至尊】！")
+        persistAsync()
+    }
+
+    fun gmUnlockWarpAndSweep50() {
+        _state.update { cur ->
+            cur.copy(
+                warpPrivilegeOwned = true,
+                sweepTickets = cur.sweepTickets + 50,
+                manpower = maxOf(cur.manpower + 200, cur.maxManpower)
+            )
+        }
+        showToast("[GM] 已激活【曲速跃迁秒过/连推5关】特权 + 发放扫荡券 ×50 + 兵力补满！")
+        persistAsync()
+    }
+
+    fun gmGrantAll4FullSets32() {
+        val all32 = buildList {
+            EquipSet.entries.forEach { set ->
+                val rarity = if (set == EquipSet.CELESTIAL_PRISM) EquipRarity.PRISMATIC else EquipRarity.RED
+                val lvl = if (set == EquipSet.CELESTIAL_PRISM) 15 else 12
+                EquipSlot.entries.forEach { slot ->
+                    add(EquipmentData.generateEquipment(slot = slot, rarity = rarity, forcedSet = set, level = lvl))
+                }
+            }
+        }
+        _state.update { cur ->
+            cur.copy(
+                equipments = cur.equipments + all32,
+                starforgeStones = cur.starforgeStones + 80_000L
+            )
+        }
+        showToast("[GM] 已发放 4 大套装全套共 32 件神装（圣殿/血刃/机魂红装 + 苍穹炫彩）+ 8万强化石！")
+        persistAsync()
+    }
+
     fun gmResetSave() {
         viewModelScope.launch {
             repository.clearState()
@@ -2479,7 +3235,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             _showBattleOverlay.value = false
             _showBestiaryOverlay.value = false
             _showSmelterDialog.value = false
+            _showShipDock.value = false
             _showGmPanel.value = false
+            _sweepResult.value = null
             showToast("[GM] 本地存档已重置为开服初始状态！")
         }
     }
@@ -2496,7 +3254,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         triggerType: TemptationTriggerType = TemptationTriggerType.HERO_STAR_UP,
         rewardKind: TemptationRewardKind = TemptationRewardKind.HERO_SHARDS_PACK,
         rebateLabel: String = "限时 800% 返利",
-        stonesReward: Long = 1500L
+        stonesReward: Long = 1500L,
+        targetShipOrSkinId: String? = null
     ): FlashOfferPopup = FlashOfferPopup(
         id = id,
         title = title,
@@ -2510,6 +3269,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         triggerType = triggerType,
         rewardKind = rewardKind,
         rebateLabel = rebateLabel,
-        stonesReward = stonesReward
+        stonesReward = stonesReward,
+        targetShipOrSkinId = targetShipOrSkinId
     )
 }

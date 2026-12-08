@@ -372,7 +372,31 @@ data class FlashOfferPopup(
     val triggerType: TemptationTriggerType = TemptationTriggerType.HERO_STAR_UP,
     val rewardKind: TemptationRewardKind = TemptationRewardKind.HERO_SHARDS_PACK,
     val rebateLabel: String = "限时 800% 返利",
-    val stonesReward: Long = 1500L
+    val stonesReward: Long = 1500L,
+    val targetShipOrSkinId: String? = null
+)
+
+data class SweepResult(
+    val planetName: String,
+    val sweptStage: Int,
+    val times: Int,
+    val scrapGained: Long,
+    val ceramiteGained: Long,
+    val fuelGained: Long,
+    val starchGained: Long,
+    val crystalsGained: Long,
+    val essenceGained: Long,
+    val stonesGained: Long,
+    val geneSamplesGained: Long,
+    val totalEnemyKills: Int,
+    val droppedEquipments: List<EquipmentItem>
+)
+
+data class WarpBlitzBanner(
+    val active: Boolean = false,
+    val currentStage: Int = 1,
+    val stagesCleared: Int = 0,
+    val stopReason: String? = null
 )
 
 data class GachaPullItem(
@@ -410,6 +434,15 @@ data class GameState(
     val equipGachaPity: Int = 0,
     val customTemptressUri: String? = null,
     val customArtPaths: Map<String, String> = emptyMap(),
+    // Turn 5: Custom Gemini API Key, Warp Sweep, 6 Ships + 4 Skins
+    val customGeminiApiKey: String = "",
+    val warpPrivilegeOwned: Boolean = false,
+    val sweepTickets: Int = 6,
+    val dailyCrystalSweepBought: Int = 0,
+    val ownedShipIds: Set<String> = setOf("rust_raider"),
+    val activeShipId: String = "rust_raider",
+    val ownedSkinIds: Set<String> = emptySet(),
+    val activeSkinId: String? = null,
     // Manpower & Recruitment Loop
     val manpower: Int = 120,
     val permanentManpowerBonus: Int = 0,
@@ -464,6 +497,13 @@ data class GameState(
     val lastSavedMs: Long = System.currentTimeMillis(),
     val nowMs: Long = System.currentTimeMillis()
 ) {
+    val fleetBonuses: com.example.game.data.FleetBonuses
+        get() = com.example.game.data.ShipsData.computeBonuses(
+            activeShipId = activeShipId,
+            ownedSkinIds = if (goldenAquilaSkinOwned) ownedSkinIds + "golden_aquila" else ownedSkinIds,
+            activeSkinId = activeSkinId
+        )
+
     val currentPlanetStage: Int
         get() = planetStages[selectedPlanetId] ?: 1
 
@@ -471,7 +511,8 @@ data class GameState(
         get() {
             val sanctumLvl = cabins[CabinType.BRIDGE_SANCTUM]?.level ?: 1
             val starchLvl = cabins[CabinType.STARCH_BAY]?.level ?: 1
-            return 120 + (sanctumLvl - 1) * 12 + (starchLvl - 1) * 10 + permanentManpowerBonus
+            return 120 + (sanctumLvl - 1) * 12 + (starchLvl - 1) * 10 +
+                permanentManpowerBonus + fleetBonuses.maxManpowerBonus
         }
 
     val manpowerRegenIntervalSec: Int
@@ -479,8 +520,13 @@ data class GameState(
             val sanctumLvl = cabins[CabinType.BRIDGE_SANCTUM]?.level ?: 1
             val starchLvl = cabins[CabinType.STARCH_BAY]?.level ?: 1
             val reduction = ((sanctumLvl - 1) + (starchLvl - 1)) / 2
-            return (20 - reduction).coerceAtLeast(8)
+            val baseInterval = (20 - reduction).coerceAtLeast(8)
+            val speedFactor = 1.0 + fleetBonuses.manpowerRegenBonusPct / 100.0
+            return (baseInterval / speedFactor).toInt().coerceAtLeast(4)
         }
+
+    val maxFleetDurability: Int
+        get() = 2000 + fleetBonuses.fleetDurabilityBonus
 
     val nextManpowerInSec: Int
         get() = (manpowerRegenIntervalSec - manpowerRegenAccSec).coerceAtLeast(1)
@@ -505,6 +551,9 @@ data class GameState(
             else -> 0
         }
 
+    val hasWarpPrivilege: Boolean
+        get() = warpPrivilegeOwned || vipLevel >= 4
+
     val isFleetDebuffed: Boolean
-        get() = fleetDurability < 1500
+        get() = fleetDurability < (maxFleetDurability * 0.75).toInt()
 }

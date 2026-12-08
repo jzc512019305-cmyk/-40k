@@ -120,7 +120,7 @@ fun CargoHoldDialog(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "待开宝箱 ${state.totalUnopenedChests} · 装备 ${state.equipments.size} 件 · 征兵令 ${state.recruitmentOrders}",
+                            text = "待开宝箱 ${state.totalUnopenedChests} · 装备 ${state.equipments.size} 件 · 征兵令 ${state.recruitmentOrders} · 扫荡券 ${state.sweepTickets}",
                             style = MaterialTheme.typography.labelSmall,
                             color = CrtGreen
                         )
@@ -285,6 +285,12 @@ fun CargoHoldDialog(
                                     Text("英雄抽卡券：${state.pullTickets} 张", style = MaterialTheme.typography.labelSmall, color = BrassBright)
                                     Text("装备抽卡券：${state.equipPullTickets} 张", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF66E5))
                                 }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "⚡ 曲速扫荡券：${state.sweepTickets} 张（可在远征页直接扫荡×5/×10已通星球刷图鉴与神装）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FrostCyan
+                                )
                             }
                         }
                     }

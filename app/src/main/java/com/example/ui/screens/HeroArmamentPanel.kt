@@ -298,6 +298,7 @@ fun HeroArmamentPanel(
             slot = slot,
             equipped = currentEquipped,
             bagCandidates = bagCandidates,
+            setCounts = bonuses.setCounts,
             starforgeStones = state.starforgeStones,
             heroOwned = instance.owned,
             onUpgradeOne = { uid -> onUpgradeEquipOne(uid) },
@@ -377,6 +378,7 @@ private fun EquipmentSlotDetailDialog(
     slot: EquipSlot,
     equipped: EquipmentItem?,
     bagCandidates: List<EquipmentItem>,
+    setCounts: Map<EquipSet, Int>,
     starforgeStones: Long,
     heroOwned: Boolean,
     onUpgradeOne: (String) -> Unit,
@@ -419,8 +421,8 @@ private fun EquipmentSlotDetailDialog(
                     val atMax = equipped.level >= equipped.rarity.maxLevel
                     GothicCard(borderColor = equipped.rarity.color, contentPadding = PaddingValues(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            EquipmentArtCanvas(item = equipped, modifier = Modifier.size(66.dp))
-                            Spacer(Modifier.width(10.dp))
+                            EquipmentArtCanvas(item = equipped, modifier = Modifier.size(96.dp))
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "${equipped.name}  Lv.${equipped.level}/${equipped.rarity.maxLevel}",
@@ -439,7 +441,14 @@ private fun EquipmentSlotDetailDialog(
                                     color = CrtGreen
                                 )
                                 equipped.set?.let { s ->
-                                    Text("套装：${s.displayName}", style = MaterialTheme.typography.labelSmall, color = s.themeColor)
+                                    val count = setCounts[s] ?: 0
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = "✦ 套装共鸣：${s.displayName} ($count/8)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = s.themeColor,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }

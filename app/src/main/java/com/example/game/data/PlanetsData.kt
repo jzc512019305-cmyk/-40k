@@ -153,4 +153,15 @@ object PlanetsData {
         }
         return result
     }
+
+    /**
+     * Computes recommended squad power for a given planet and stage.
+     * Used by Warp Skip / 5-Stage Blitz power check (>= 95% recommended power).
+     */
+    fun recommendedPowerForStage(planet: PlanetConfig, stage: Int): Int {
+        val s = stage.coerceAtLeast(1)
+        val bossMult = if (s % 5 == 0) 1.25 else 1.0
+        val base = 1500.0 + s * 390.0 + s * s * 16.0
+        return (base * planet.difficultyMult * bossMult).toInt()
+    }
 }

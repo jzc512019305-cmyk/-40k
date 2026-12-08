@@ -503,17 +503,21 @@ fun StarSectorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val maxDur = state.maxFleetDurability.coerceAtLeast(1)
+                    val debuffThreshold = (maxDur * 0.75).toInt()
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "远征舰队耐久：${state.fleetDurability} / 2000",
+                            text = "远征舰队耐久：${state.fleetDurability} / $maxDur",
                             style = MaterialTheme.typography.titleSmall,
                             color = if (state.isFleetDebuffed) CrimsonBright else BrassBright
                         )
                         Text(
                             text = if (state.isFleetDebuffed) {
-                                "⚠ 耐久 < 1500！触发【舰体受损】攻城伤害 -25%"
+                                "⚠ 耐久 < $debuffThreshold！触发【舰体受损】攻城伤害 -25%"
                             } else {
-                                "战团战力 $squadPower · 20:00星域会战攻城 +25%"
+                                val siegeBonus = state.fleetBonuses.slgSiegeBonusPct.toInt()
+                                val siegeNote = if (siegeBonus > 0) " · 旗舰攻城+$siegeBonus%" else ""
+                                "战团战力 $squadPower$siegeNote · 20:00会战+25%"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (state.isFleetDebuffed) CrimsonBright else CrtGreen
@@ -528,7 +532,7 @@ fun StarSectorScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = { (state.fleetDurability / 2000f).coerceIn(0f, 1f) },
+                    progress = { (state.fleetDurability.toFloat() / state.maxFleetDurability.coerceAtLeast(1)).coerceIn(0f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(7.dp)
