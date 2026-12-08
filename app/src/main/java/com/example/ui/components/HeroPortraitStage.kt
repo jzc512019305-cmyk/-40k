@@ -83,7 +83,8 @@ fun HeroPortraitStage(
     instance: HeroInstance,
     modifier: Modifier = Modifier,
     showImportButton: Boolean = true,
-    onCustomPortraitPicked: ((String?) -> Unit)? = null
+    onCustomPortraitPicked: ((String?) -> Unit)? = null,
+    onOpenArtStudio: (() -> Unit)? = null
 ) {
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -249,11 +250,30 @@ fun HeroPortraitStage(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "导入本地立绘图片",
+                        text = "换图",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen,
                         fontWeight = FontWeight.Bold
                     )
+                }
+                if (onOpenArtStudio != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(ObsidianHull.copy(alpha = 0.85f))
+                            .border(1.dp, BrassGold, RoundedCornerShape(5.dp))
+                            .clickable(onClick = onOpenArtStudio)
+                            .testTag("open_art_studio_from_hero_button")
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "立绘工坊",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BrassBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }

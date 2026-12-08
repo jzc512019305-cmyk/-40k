@@ -73,6 +73,8 @@ fun formatCompactNumber(value: Long): String {
 @Composable
 fun TopResourceHud(
     state: GameState,
+    onOpenManpowerRecruit: () -> Unit = {},
+    onOpenCargoHold: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -86,13 +88,16 @@ fun TopResourceHud(
             .border(BorderStroke(1.dp, BrassDim.copy(alpha = 0.7f)))
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        // Row 1: Title crest + Server Day + VIP + Skin status
+        // Row 1: Title crest + Server Day + VIP + Backpack Entry (with Red Dot!)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 WaxSealBadge(text = "商敕", compact = true)
                 Spacer(Modifier.width(6.dp))
                 Column {
@@ -104,53 +109,142 @@ fun TopResourceHud(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "DAY ${state.serverDay} · 金座VIP.${state.vipLevel}" +
-                            if (state.goldenAquilaSkinOwned) " · 黄金鹰徽(+35%)" else "",
+                        text = "DAY ${state.serverDay} · VIP.${state.vipLevel}" +
+                            if (state.goldenAquilaSkinOwned) " · 鹰徽+35%" else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen,
                         maxLines = 1
                     )
                 }
             }
+
+            // Persistent Cargo Hold (Backpack) button with Red Chest Dot!
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(IronPanel)
+                    .border(
+                        1.dp,
+                        if (state.totalUnopenedChests > 0) CrimsonBright else BrassGold.copy(alpha = 0.7f),
+                        RoundedCornerShape(5.dp)
+                    )
+                    .clickable(onClick = onOpenCargoHold)
+                    .testTag("hud_open_cargo_button")
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "货仓",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrassBright,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (state.totalUnopenedChests > 0) {
+                        Spacer(Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clip(CircleShape)
+                                .background(CrimsonBright),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = state.totalUnopenedChests.coerceAtMost(99).toString(),
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+
             // Leave room on the right for floating GM gear button
-            Spacer(Modifier.width(44.dp))
+            Spacer(Modifier.width(48.dp))
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
 
-        // Row 2: 4 Core Resource Counters
+        // Row 2: 4 Core Resource Counters + Interactive Manpower Bar (+ button)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             ResourcePill(
                 icon = Icons.Filled.Build,
                 label = "废铁",
                 value = formatCompactNumber(state.scrap),
                 accent = Parchment,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(0.9f)
             )
             ResourcePill(
                 icon = Icons.Filled.Shield,
                 label = "陶钢",
                 value = formatCompactNumber(state.ceramite),
                 accent = FrostCyan,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(0.85f)
             )
             ResourcePill(
                 icon = Icons.Filled.LocalFireDepartment,
                 label = "燃料",
                 value = formatCompactNumber(state.fuel),
                 accent = FlameOrange,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(0.85f)
             )
             ResourcePill(
                 icon = Icons.Filled.Diamond,
-                label = "虚空晶",
+                label = "晶",
                 value = formatCompactNumber(state.voidCrystals),
                 accent = CrtGreen,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(0.9f)
             )
+            // Manpower Pill with live countdown & '+' button
+            Row(
+                modifier = Modifier
+                    .weight(1.32f)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ObsidianHull.copy(alpha = 0.9f))
+                    .border(
+                        1.dp,
+                        if (state.manpower < 15) CrimsonBright else BrassGold.copy(alpha = 0.75f),
+                        RoundedCornerShape(4.dp)
+                    )
+                    .clickable(onClick = onOpenManpowerRecruit)
+                    .testTag("hud_manpower_button")
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (state.manpower < state.maxManpower) "兵力 ${state.nextManpowerInSec}s+1" else "兵力 已满",
+                        fontSize = 8.5.sp,
+                        lineHeight = 9.5.sp,
+                        color = if (state.manpower < 15) CrimsonBright else BrassBright,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "${state.manpower}/${state.maxManpower}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.5.sp,
+                        lineHeight = 11.5.sp,
+                        color = if (state.manpower < 15) CrimsonBright else CrtGreen,
+                        maxLines = 1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(WaxCrimson),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+", fontSize = 12.sp, lineHeight = 12.sp, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                }
+            }
         }
     }
 }

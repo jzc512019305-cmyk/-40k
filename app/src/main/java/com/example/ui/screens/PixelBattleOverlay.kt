@@ -222,7 +222,7 @@ fun PixelBattleOverlay(
                 val inst = state.heroes[heroId] ?: return@forEachIndexed
                 val eq = squadHeroBonuses[heroId] ?: EquipmentData.computeHeroEquipBonuses(heroId, state.equipments)
 
-                val powerFactor = 1f + (inst.star - 1) * 0.32f + inst.weaponLevel * 0.08f + inst.equippedOrangeGear * 0.16f
+                val powerFactor = 1f + (inst.star - 1) * 0.32f + inst.weaponLevel * 0.08f
                 val maxHp = ((t.baseHp * powerFactor + eq.flatHp) * (1f + hpBonus + eq.hpPct / 100f)).toInt()
                 val atk = ((t.baseAtk * powerFactor + eq.flatAtk) * bestiaryAtkMult * (1f + (eq.atkPct + teamBannerAtkPct) / 100f)).toInt()
                 val def = ((t.baseDef * powerFactor + eq.flatDef) * (1f + armorBonus + eq.defPct / 100f)).toInt()

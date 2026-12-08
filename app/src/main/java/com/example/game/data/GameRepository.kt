@@ -7,6 +7,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.model.AffixStat
 import com.example.game.model.CabinState
 import com.example.game.model.CabinType
+import com.example.game.model.ChestType
 import com.example.game.model.EquipAffix
 import com.example.game.model.EquipRarity
 import com.example.game.model.EquipSet
@@ -16,7 +17,9 @@ import com.example.game.model.FlashOfferPopup
 import com.example.game.model.GameState
 import com.example.game.model.HeroInstance
 import com.example.game.model.HeroRarity
+import com.example.game.model.SectorBattleLog
 import com.example.game.model.SectorNode
+import com.example.game.model.SlgFaction
 import com.example.game.model.TemptationRewardKind
 import com.example.game.model.TemptationTriggerType
 import kotlinx.coroutines.flow.first
@@ -30,13 +33,25 @@ class GameRepository(private val context: Context) {
     private val stateKey = stringPreferencesKey("game_state_json")
 
     suspend fun loadState(): GameState {
-        return try {
+        val artPaths = ArtStorageManager.listSavedArtKeys(context)
+        val loaded = try {
             val prefs = context.gameDataStore.data.first()
-            val raw = prefs[stateKey] ?: return HeroCatalog.createDefaultState()
+            val raw = prefs[stateKey] ?: return HeroCatalog.createDefaultState().copy(customArtPaths = artPaths)
             deserialize(raw)
         } catch (_: Exception) {
             HeroCatalog.createDefaultState()
         }
+        // Merge binary disk art storage into heroes & Lilith seamlessly
+        val mergedHeroes = loaded.heroes.mapValues { (id, inst) ->
+            val diskPath = artPaths["hero_$id"]
+            if (diskPath != null) inst.copy(customPortraitUri = diskPath) else inst
+        }
+        val mergedLilith = artPaths[PortraitPromptsData.LILITH_ART_KEY] ?: loaded.customTemptressUri
+        return loaded.copy(
+            heroes = mergedHeroes,
+            customTemptressUri = mergedLilith,
+            customArtPaths = artPaths
+        )
     }
 
     suspend fun saveState(state: GameState) {
@@ -61,20 +76,34 @@ class GameRepository(private val context: Context) {
             put("scrap", state.scrap)
             put("ceramite", state.ceramite)
             put("fuel", state.fuel)
+            put("starch", state.starch)
             put("voidCrystals", state.voidCrystals)
             put("warrantEssence", state.warrantEssence)
             put("pullTickets", state.pullTickets)
+            put("equipPullTickets", state.equipPullTickets)
             put("geneSamples", state.geneSamples)
-            put("forgedOrangeGear", state.forgedOrangeGear)
             put("starforgeStones", state.starforgeStones)
             put("equipGachaPity", state.equipGachaPity)
             if (state.customTemptressUri != null) {
                 put("customTemptressUri", state.customTemptressUri)
             }
+            // Manpower & Forge Auto
+            put("manpower", state.manpower)
+            put("permanentManpowerBonus", state.permanentManpowerBonus)
+            put("manpowerRegenAccSec", state.manpowerRegenAccSec)
+            put("recruitmentOrders", state.recruitmentOrders)
+            put("dailyScrapRecruitCount", state.dailyScrapRecruitCount)
+            put("dailyCrystalRecruitCount", state.dailyCrystalRecruitCount)
+            put("autoForgeMonthCardOwned", state.autoForgeMonthCardOwned)
+            put("autoForgeEnabled", state.autoForgeEnabled)
+            put("autoSmeltBelowRarity", state.autoSmeltBelowRarity.name)
+
             put("morale", state.morale)
             put("campaignStage", state.campaignStage)
             put("selectedPlanetId", state.selectedPlanetId)
             put("fleetDurability", state.fleetDurability)
+            put("unlockedSectorMax", state.unlockedSectorMax)
+            put("selectedSector", state.selectedSector)
             put("allianceAidClaimed", state.allianceAidClaimed)
             put("allianceLootCount", state.allianceLootCount)
             put("primeTimeSiegeActive", state.primeTimeSiegeActive)
@@ -88,6 +117,14 @@ class GameRepository(private val context: Context) {
             put("firstStarUpTriggered", state.firstStarUpTriggered)
             put("lastSavedMs", System.currentTimeMillis())
 
+            val chestsObj = JSONObject()
+            state.chests.forEach { (cType, cnt) -> if (cnt > 0) chestsObj.put(cType.name, cnt) }
+            put("chests", chestsObj)
+
+            val milestoneArr = JSONArray()
+            state.claimedPlanetMilestones.forEach { milestoneArr.put(it) }
+            put("claimedPlanetMilestones", milestoneArr)
+
             val eqArr = JSONArray()
             state.equipments.forEach { eq ->
                 eqArr.put(JSONObject().apply {
@@ -97,6 +134,7 @@ class GameRepository(private val context: Context) {
                     put("rarity", eq.rarity.name)
                     if (eq.set != null) put("set", eq.set.name)
                     put("level", eq.level)
+                    put("locked", eq.locked)
                     if (eq.specialEffectLabel != null) put("specialEffectLabel", eq.specialEffectLabel)
                     if (eq.equippedHeroId != null) put("equippedHeroId", eq.equippedHeroId)
                     val afArr = JSONArray()
@@ -122,7 +160,6 @@ class GameRepository(private val context: Context) {
                     put("star", hero.star)
                     put("shards", hero.shards)
                     put("weaponLevel", hero.weaponLevel)
-                    put("equippedOrangeGear", hero.equippedOrangeGear)
                     if (hero.customPortraitUri != null) {
                         put("customPortraitUri", hero.customPortraitUri)
                     }
@@ -170,10 +207,21 @@ class GameRepository(private val context: Context) {
                 nodesArr.put(JSONObject().apply {
                     put("id", node.id)
                     put("currentGarrison", node.currentGarrison)
-                    put("captured", node.captured)
+                    put("owner", node.owner.name)
                 })
             }
             put("sectorNodes", nodesArr)
+
+            val logsArr = JSONArray()
+            state.sectorLogs.take(15).forEach { log ->
+                logsArr.put(JSONObject().apply {
+                    put("id", log.id)
+                    put("message", log.message)
+                    put("isPlayerAlert", log.isPlayerAlert)
+                    put("timestampMs", log.timestampMs)
+                })
+            }
+            put("sectorLogs", logsArr)
 
             state.activePopup?.let { p ->
                 put("activePopup", JSONObject().apply {
@@ -197,9 +245,8 @@ class GameRepository(private val context: Context) {
     }
 
     /**
-     * Backward-compatible deserialization: safely merges older v1/v2 saves with
-     * all 30 heroes, 8 planets, 30-enemy bestiary, 8-slot equipments, starforgeStones,
-     * and customTemptressUri.
+     * Backward-compatible deserialization: safely migrates v1/v2/v3 saves into v4
+     * (drops legacy forgedOrangeGear / equippedOrangeGear, seeds Manpower, Chests, Milestones, 3-Sector SLG).
      */
     private fun deserialize(raw: String): GameState {
         val default = HeroCatalog.createDefaultState()
@@ -216,14 +263,12 @@ class GameRepository(private val context: Context) {
                         star = item.optInt("star", t.rarity.initialStar).coerceIn(1, 10),
                         shards = item.optInt("shards", 0),
                         weaponLevel = item.optInt("weaponLevel", 0),
-                        equippedOrangeGear = item.optInt("equippedOrangeGear", 0),
                         customPortraitUri = item.optString("customPortraitUri", "").ifBlank { null }
                     )
                 }
             }
         }
 
-        // Safely deserialize 8-slot equipments (or seed starter equipment if migrating from older save)
         val equipmentsList = if (root.has("equipments")) {
             val list = mutableListOf<EquipmentItem>()
             root.optJSONArray("equipments")?.let { arr ->
@@ -251,7 +296,8 @@ class GameRepository(private val context: Context) {
                             level = o.optInt("level", 1).coerceIn(1, rarity.maxLevel),
                             affixes = affixes,
                             specialEffectLabel = o.optString("specialEffectLabel", "").ifBlank { null },
-                            equippedHeroId = o.optString("equippedHeroId", "").ifBlank { null }
+                            equippedHeroId = o.optString("equippedHeroId", "").ifBlank { null },
+                            locked = o.optBoolean("locked", false)
                         )
                     )
                 }
@@ -259,6 +305,24 @@ class GameRepository(private val context: Context) {
             list
         } else {
             default.equipments
+        }
+
+        val chestsMap = if (root.has("chests")) {
+            val map = mutableMapOf<ChestType, Int>()
+            root.optJSONObject("chests")?.let { cObj ->
+                ChestType.entries.forEach { ct ->
+                    val cnt = cObj.optInt(ct.name, 0)
+                    if (cnt > 0) map[ct] = cnt
+                }
+            }
+            map
+        } else {
+            default.chests
+        }
+
+        val claimedMilestones = mutableSetOf<String>()
+        root.optJSONArray("claimedPlanetMilestones")?.let { arr ->
+            for (i in 0 until arr.length()) claimedMilestones.add(arr.optString(i))
         }
 
         val cabinsMap = default.cabins.toMutableMap()
@@ -320,22 +384,43 @@ class GameRepository(private val context: Context) {
             for (i in 0 until arr.length()) purchasedSet.add(arr.optString(i))
         }
 
-        val savedNodesById = mutableMapOf<String, Pair<Int, Boolean>>()
+        val savedNodesById = mutableMapOf<String, Pair<Int, SlgFaction>>()
         root.optJSONArray("sectorNodes")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                savedNodesById[obj.optString("id")] =
-                    obj.optInt("currentGarrison", 0) to obj.optBoolean("captured", false)
+                val id = obj.optString("id")
+                val ownerStr = obj.optString("owner", "")
+                val owner = if (ownerStr.isNotBlank()) {
+                    runCatching { SlgFaction.valueOf(ownerStr) }.getOrNull()
+                } else null
+                if (owner != null) {
+                    savedNodesById[id] = obj.optInt("currentGarrison", 0) to owner
+                }
             }
         }
-        val mergedNodes: List<SectorNode> = HeroCatalog.initialSectorNodes().map { node ->
+        val mergedNodes: List<SectorNode> = SectorMapData.initialAllSectorNodes().map { node ->
             val saved = savedNodesById[node.id]
             if (saved != null) {
                 node.copy(
                     currentGarrison = saved.first.coerceIn(0, node.maxGarrison),
-                    captured = saved.second
+                    owner = saved.second
                 )
             } else node
+        }
+
+        val loadedLogs = mutableListOf<SectorBattleLog>()
+        root.optJSONArray("sectorLogs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                loadedLogs.add(
+                    SectorBattleLog(
+                        id = o.optString("id", "log_$i"),
+                        message = o.optString("message", ""),
+                        isPlayerAlert = o.optBoolean("isPlayerAlert", false),
+                        timestampMs = o.optLong("timestampMs", now)
+                    )
+                )
+            }
         }
 
         val activePopup = root.optJSONObject("activePopup")?.let { p ->
@@ -366,19 +451,35 @@ class GameRepository(private val context: Context) {
         val selectedPlanet = root.optString("selectedPlanetId", default.selectedPlanetId)
             .takeIf { PlanetsData.byId.containsKey(it) } ?: default.selectedPlanetId
 
+        val autoSmelt = runCatching {
+            EquipRarity.valueOf(root.optString("autoSmeltBelowRarity", EquipRarity.BLUE.name))
+        }.getOrDefault(EquipRarity.BLUE)
+
         return GameState(
             scrap = root.optLong("scrap", default.scrap),
             ceramite = root.optLong("ceramite", default.ceramite),
             fuel = root.optLong("fuel", default.fuel),
+            starch = root.optLong("starch", default.starch),
             voidCrystals = root.optLong("voidCrystals", default.voidCrystals),
             warrantEssence = root.optLong("warrantEssence", default.warrantEssence),
             pullTickets = root.optInt("pullTickets", default.pullTickets),
+            equipPullTickets = root.optInt("equipPullTickets", default.equipPullTickets),
             geneSamples = root.optLong("geneSamples", default.geneSamples),
-            forgedOrangeGear = root.optInt("forgedOrangeGear", default.forgedOrangeGear),
             starforgeStones = root.optLong("starforgeStones", default.starforgeStones),
             equipments = equipmentsList,
             equipGachaPity = root.optInt("equipGachaPity", 0),
             customTemptressUri = root.optString("customTemptressUri", "").ifBlank { null },
+            manpower = root.optInt("manpower", default.manpower).coerceAtLeast(0),
+            permanentManpowerBonus = root.optInt("permanentManpowerBonus", 0),
+            manpowerRegenAccSec = root.optInt("manpowerRegenAccSec", 0),
+            recruitmentOrders = root.optInt("recruitmentOrders", default.recruitmentOrders),
+            dailyScrapRecruitCount = root.optInt("dailyScrapRecruitCount", 0),
+            dailyCrystalRecruitCount = root.optInt("dailyCrystalRecruitCount", 0),
+            chests = chestsMap,
+            claimedPlanetMilestones = claimedMilestones,
+            autoForgeMonthCardOwned = root.optBoolean("autoForgeMonthCardOwned", false),
+            autoForgeEnabled = root.optBoolean("autoForgeEnabled", false),
+            autoSmeltBelowRarity = autoSmelt,
             morale = root.optInt("morale", default.morale),
             universalShards = uniMap,
             heroes = heroesMap,
@@ -391,6 +492,9 @@ class GameRepository(private val context: Context) {
             claimedBestiaryRewards = claimedBestiary,
             fleetDurability = root.optInt("fleetDurability", 2000).coerceIn(0, 2000),
             sectorNodes = mergedNodes,
+            unlockedSectorMax = root.optInt("unlockedSectorMax", 1).coerceIn(1, 3),
+            selectedSector = root.optInt("selectedSector", 1).coerceIn(1, 3),
+            sectorLogs = if (loadedLogs.isEmpty()) default.sectorLogs else loadedLogs,
             allianceAidClaimed = root.optBoolean("allianceAidClaimed", false),
             allianceLootCount = root.optInt("allianceLootCount", 3),
             primeTimeSiegeActive = root.optBoolean("primeTimeSiegeActive", true),

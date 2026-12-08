@@ -176,7 +176,8 @@ data class EquipmentItem(
     val level: Int = 1,
     val affixes: List<EquipAffix> = emptyList(),
     val specialEffectLabel: String? = null,
-    val equippedHeroId: String? = null
+    val equippedHeroId: String? = null,
+    val locked: Boolean = false
 )
 
 data class EquipMainStats(
@@ -244,5 +245,8 @@ enum class TemptationRewardKind {
     PURPLE_SET_PACK,
     ORANGE_SELECT_PACK,
     PRISMATIC_WEAPON_PACK,
-    FORBIDDEN_PRISMATIC_DEAL
+    FORBIDDEN_PRISMATIC_DEAL,
+    MANPOWER_PACK_6,
+    MANPOWER_PACK_30,
+    AUTO_FORGE_MONTHLY_68
 }

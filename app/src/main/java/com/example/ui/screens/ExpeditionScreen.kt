@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +66,7 @@ import com.example.game.model.GameState
 import com.example.game.model.HeroInstance
 import com.example.game.model.HeroRarity
 import com.example.game.model.HeroTemplate
+import com.example.game.model.PlanetMilestoneTier
 import com.example.game.pixel.PixelUnitRenderer
 import com.example.game.viewmodel.ActiveFactionAura
 import com.example.ui.components.ClickableChip
@@ -95,6 +97,7 @@ fun ExpeditionScreen(
     activeAuras: List<ActiveFactionAura>,
     onLaunchBattle: () -> Unit,
     onSelectPlanet: (String) -> Unit,
+    onClaimPlanetMilestone: (String, PlanetMilestoneTier) -> Unit,
     onOpenBestiary: () -> Unit,
     onOpenSmelter: () -> Unit,
     onSwapSlots: (Int, Int) -> Unit,
@@ -194,12 +197,127 @@ fun ExpeditionScreen(
                         modifier = Modifier.weight(1f)
                     )
                     GothicActionButton(
-                        text = if (isNextBoss) "讨伐大魔BOSS" else "开启远征",
+                        text = if (isNextBoss) "讨伐大魔BOSS (-20兵)" else "开启远征 (-10兵)",
                         onClick = onLaunchBattle,
                         isCrimson = true,
                         testTag = "launch_expedition_battle_button",
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // 1B. Planet 10 / 25 / 50 / 100 / 150 / 200 Milestone Progress Strip
+        item {
+            val clearedStage = (planetStage - 1).coerceAtLeast(0)
+            val nextTier = PlanetMilestoneTier.entries.firstOrNull { clearedStage < it.stageRequired }
+            val claimableCount = PlanetMilestoneTier.entries.count { tier ->
+                val key = "${currentPlanet.id}:${tier.stageRequired}"
+                clearedStage >= tier.stageRequired && key !in state.claimedPlanetMilestones
+            }
+            GothicCard(
+                borderColor = if (claimableCount > 0) CrtGreen else BrassDim,
+                contentPadding = PaddingValues(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (nextTier != null) {
+                                "✦ 星球里程碑：距第${nextTier.stageRequired}关【${nextTier.headline.substringAfter('·')}】还差 ${nextTier.stageRequired - clearedStage} 关"
+                            } else {
+                                "★ 【${currentPlanet.name}】已突破 200 关全里程碑巅峰！"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (claimableCount > 0) CrtGreen else BrassBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "已通关 $clearedStage 关 · 50关起强化石/精粹掉率×2.4 · 100关起×4.0（宝箱入货仓）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    if (claimableCount > 0) {
+                        WaxSealBadge(text = "可领$claimableCount", compact = true)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(PlanetMilestoneTier.entries, key = { it.stageRequired }) { tier ->
+                        val key = "${currentPlanet.id}:${tier.stageRequired}"
+                        val claimed = key in state.claimedPlanetMilestones
+                        val reached = clearedStage >= tier.stageRequired
+                        val canClaim = reached && !claimed
+                        val borderColor = when {
+                            canClaim -> CrtGreen
+                            claimed -> BrassDim.copy(alpha = 0.45f)
+                            else -> tier.accentColor.copy(alpha = 0.7f)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .width(136.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (canClaim) CrtGreen.copy(alpha = 0.14f)
+                                    else if (claimed) ObsidianHull.copy(alpha = 0.55f)
+                                    else IronPanel
+                                )
+                                .border(if (canClaim) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(6.dp))
+                                .clickable(enabled = canClaim) { onClaimPlanetMilestone(currentPlanet.id, tier) }
+                                .padding(8.dp)
+                                .testTag("planet_milestone_${tier.stageRequired}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${tier.stageRequired}关",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = tier.accentColor,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = when {
+                                        claimed -> "已领"
+                                        canClaim -> "点击领取!"
+                                        else -> "未达成"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        claimed -> TextSecondary
+                                        canClaim -> CrtGreen
+                                        else -> BrassGold
+                                    },
+                                    fontWeight = if (canClaim) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = tier.headline.substringAfter('·'),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (claimed) TextSecondary else Parchment,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = tier.rewardSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (claimed) TextSecondary else BrassBright,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -557,7 +675,6 @@ fun HeroDetailOverlay(
     state: GameState,
     onStarUp: () -> Unit,
     onUpgradeWeapon: () -> Unit,
-    onOneTapEquipGear: () -> Unit,
     onOneTapEquipBest8: () -> Unit,
     onOneTapUpgradeAll8: () -> Unit,
     onOneTapDismantleLow: () -> Unit,
@@ -566,6 +683,7 @@ fun HeroDetailOverlay(
     onUpgradeEquipOne: (String) -> Unit,
     onUpgradeEquipMax: (String) -> Unit,
     onCustomPortraitPicked: (String?) -> Unit,
+    onOpenArtStudio: () -> Unit,
     onClose: () -> Unit
 ) {
     BackHandler { onClose() }
@@ -652,6 +770,7 @@ fun HeroDetailOverlay(
                         instance = inst,
                         showImportButton = true,
                         onCustomPortraitPicked = onCustomPortraitPicked,
+                        onOpenArtStudio = onOpenArtStudio,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -678,7 +797,7 @@ fun HeroDetailOverlay(
                                 color = CrtGreen
                             )
                             Text(
-                                text = "专武 +${inst.weaponLevel} · 橙装 ${inst.equippedOrangeGear}/${inst.maxGearSlots} · 芯片槽 ${inst.chipSlotsUnlocked}/4",
+                                text = "专武 +${inst.weaponLevel} · 8槽军械 $wornCount/8 · 芯片槽 ${inst.chipSlotsUnlocked}/4",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Parchment
                             )
@@ -723,11 +842,11 @@ fun HeroDetailOverlay(
                             modifier = Modifier.weight(0.88f)
                         )
                         GothicActionButton(
-                            text = "一键橙装(${state.forgedOrangeGear})",
-                            onClick = onOneTapEquipGear,
+                            text = "8槽军械($wornCount/8)",
+                            onClick = { detailTab = 1 },
                             enabled = inst.owned,
                             isCrt = true,
-                            testTag = "hero_equip_gear_button",
+                            testTag = "hero_open_armament_button",
                             modifier = Modifier.weight(1.05f)
                         )
                     }

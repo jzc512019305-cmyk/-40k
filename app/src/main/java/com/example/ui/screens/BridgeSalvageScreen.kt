@@ -56,12 +56,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.game.data.EquipmentData
 import com.example.game.data.HeroCatalog
 import com.example.game.model.CabinType
+import com.example.game.model.EquipRarity
 import com.example.game.model.GameState
 import com.example.game.pixel.PixelSpriteEngine
 import com.example.game.pixel.PixelSpriteEngine.drawPixelSprite
 import com.example.game.viewmodel.ProductionRates
+import com.example.ui.components.ClickableChip
 import com.example.ui.components.CrtTerminalBox
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.GothicCard
@@ -118,7 +121,9 @@ fun BridgeSalvageScreen(
     cabinCostProvider: (CabinType, Int) -> Pair<Long, Long>,
     onSalvageCollected: (Int, Boolean) -> String,
     onUpgradeCabin: (CabinType) -> Unit,
-    onForgeOrangeGear: () -> Unit,
+    onForgeEquip: (count: Int) -> Unit,
+    onToggleAutoForge: () -> Unit,
+    onSelectAutoSmeltThreshold: (EquipRarity) -> Unit,
     onAssignHero: (CabinType, String?) -> Unit,
     onQuickNavigateSupply: () -> Unit,
     modifier: Modifier = Modifier
@@ -130,7 +135,7 @@ fun BridgeSalvageScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.43f)
+                .weight(0.42f)
         ) {
             BridgeSalvageCanvas(
                 goldenAquilaSkin = state.goldenAquilaSkinOwned,
@@ -143,11 +148,11 @@ fun BridgeSalvageScreen(
             )
         }
 
-        // Lower Half (~57%): CRT Production Telemetry + 6 Progressive Cabins & Hero Garrison
+        // Lower Half (~58%): CRT Production Telemetry + 6 Progressive Cabins & Hero Garrison
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.57f)
+                .weight(0.58f)
                 .background(ObsidianHull),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -156,14 +161,14 @@ fun BridgeSalvageScreen(
                 CrtTerminalBox {
                     Text(
                         text = String.format(
-                            "产量监控 // 废铁 +%.1f/s | 陶钢 +%.1f/s | 燃料 +%.1f/s | 士气 %d%%",
-                            rates.scrapPerSec, rates.ceramitePerSec, rates.fuelPerSec, state.morale
+                            "产量 // 废铁 +%.1f/s | 陶钢 +%.1f/s | 燃料 +%.1f/s | 淀粉 +%.1f/s",
+                            rates.scrapPerSec, rates.ceramitePerSec, rates.fuelPerSec, rates.starchPerSec
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen
                     )
                     Text(
-                        text = "库存锻造橙装: ${state.forgedOrangeGear} 件 | 全局加成: x${String.format("%.2f", rates.globalMultiplier)}",
+                        text = "8槽军械库: ${state.equipments.size} 件 | 强化石: ${state.starforgeStones} | 全局倍率 x${String.format("%.2f", rates.globalMultiplier)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = BrassBright
                     )
@@ -172,8 +177,8 @@ fun BridgeSalvageScreen(
 
             item {
                 SectionHeader(
-                    title = "舰体六大递进舱室 & 英雄委任",
-                    subtitle = "委任英雄激活【2技能：生产效率加成】，升级舰桥圣坛解锁等级上限"
+                    title = "舰体六大递进舱室 & 装备锻造炉",
+                    subtitle = "委任英雄激活【2技能效率】· 升级【装备锻造炉】解锁橙/红/炫彩神装锻造概率"
                 )
             }
 
@@ -188,6 +193,7 @@ fun BridgeSalvageScreen(
                 CabinCard(
                     type = cabinType,
                     level = level,
+                    state = state,
                     assignedHeroName = assignedTemplate?.name,
                     isPreferredMatch = assignedTemplate?.preferredCabin == cabinType,
                     bonusPct = bonusPct,
@@ -196,7 +202,9 @@ fun BridgeSalvageScreen(
                     canAfford = state.scrap >= scrapCost && state.ceramite >= ceramiteCost,
                     onUpgrade = { onUpgradeCabin(cabinType) },
                     onAssignClick = { assigningCabin = cabinType },
-                    onForgeOrangeGear = if (cabinType == CabinType.GEAR_FOUNDRY) onForgeOrangeGear else null
+                    onForgeEquip = if (cabinType == CabinType.GEAR_FOUNDRY) onForgeEquip else null,
+                    onToggleAutoForge = if (cabinType == CabinType.GEAR_FOUNDRY) onToggleAutoForge else null,
+                    onSelectAutoSmeltThreshold = if (cabinType == CabinType.GEAR_FOUNDRY) onSelectAutoSmeltThreshold else null
                 )
             }
 
@@ -594,6 +602,7 @@ private fun BridgeSalvageCanvas(
 private fun CabinCard(
     type: CabinType,
     level: Int,
+    state: GameState,
     assignedHeroName: String?,
     isPreferredMatch: Boolean,
     bonusPct: Int,
@@ -602,10 +611,12 @@ private fun CabinCard(
     canAfford: Boolean,
     onUpgrade: () -> Unit,
     onAssignClick: () -> Unit,
-    onForgeOrangeGear: (() -> Unit)?
+    onForgeEquip: ((Int) -> Unit)?,
+    onToggleAutoForge: (() -> Unit)?,
+    onSelectAutoSmeltThreshold: ((EquipRarity) -> Unit)?
 ) {
     GothicCard(
-        borderColor = if (assignedHeroName != null) BrassGold else BrassDim.copy(alpha = 0.65f),
+        borderColor = if (type == CabinType.GEAR_FOUNDRY) FlameOrange else if (assignedHeroName != null) BrassGold else BrassDim.copy(alpha = 0.65f),
         contentPadding = PaddingValues(10.dp)
     ) {
         Row(
@@ -644,52 +655,175 @@ private fun CabinCard(
 
         Spacer(Modifier.height(8.dp))
 
-        // Hero Garrison Slot + Forge action for Gear Foundry
+        // Hero Garrison Slot
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp))
+                .background(IronPanel)
+                .border(
+                    1.dp,
+                    if (isPreferredMatch) CrtGreen else BrassDim.copy(alpha = 0.5f),
+                    RoundedCornerShape(4.dp)
+                )
+                .clickable(onClick = onAssignClick)
+                .testTag("assign_cabin_${type.name.lowercase()}")
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(IronPanel)
-                    .border(
-                        1.dp,
-                        if (isPreferredMatch) CrtGreen else BrassDim.copy(alpha = 0.5f),
-                        RoundedCornerShape(4.dp)
-                    )
-                    .clickable(onClick = onAssignClick)
-                    .testTag("assign_cabin_${type.name.lowercase()}")
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.PersonAdd,
-                    contentDescription = "委任英雄",
-                    tint = if (assignedHeroName != null) CrtGreen else BrassGold,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (assignedHeroName != null) {
-                        "驻守: $assignedHeroName (+$bonusPct%" + (if (isPreferredMatch) " 专精" else "") + ")"
-                    } else {
-                        "点击委任英雄 · 激活2技能生产加成"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (assignedHeroName != null) CrtGreen else Parchment
-                )
+            Icon(
+                imageVector = Icons.Filled.PersonAdd,
+                contentDescription = "委任英雄",
+                tint = if (assignedHeroName != null) CrtGreen else BrassGold,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (assignedHeroName != null) {
+                    "驻守: $assignedHeroName (+$bonusPct%" + (if (isPreferredMatch) " 专精" else "") + ")"
+                } else {
+                    "点击委任英雄 · 激活2技能生产加成"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (assignedHeroName != null) CrtGreen else Parchment
+            )
+        }
+
+        // Reworked 8-Slot x 7-Rarity Equipment Forge Panel inside GEAR_FOUNDRY!
+        if (onForgeEquip != null && onToggleAutoForge != null && onSelectAutoSmeltThreshold != null) {
+            Spacer(Modifier.height(10.dp))
+            val odds = remember(level) { EquipmentData.forgeOddsForLevel(level) }
+            val tierBanner = when {
+                level >= 26 -> "Lv.26+ 至臻阶 · 已解锁【炫彩至臻】锻造概率！"
+                level >= 16 -> "Lv.16~25 超凡阶 · 已解锁【红色超凡套装】（26级开炫彩）"
+                level >= 6 -> "Lv.6~15 传说阶 · 已解锁【橙色传说套装】（16级开红装）"
+                else -> "Lv.1~5 启航阶 · 白/绿/蓝为主（6级解锁橙色传说套装）"
             }
 
-            if (onForgeOrangeGear != null) {
-                GothicActionButton(
-                    text = "锻造橙装",
-                    onClick = onForgeOrangeGear,
-                    isCrimson = true,
-                    testTag = "forge_orange_gear_button"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(ObsidianHull.copy(alpha = 0.85f))
+                    .border(1.dp, FlameOrange.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                    .padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "⚒ 新版 8槽×7品级军械锻造炉 · 副产星铸强化石",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FlameOrange,
+                    fontWeight = FontWeight.Bold
                 )
+                Text(text = tierBanner, style = MaterialTheme.typography.labelSmall, color = BrassBright)
+
+                // Segmented 7-Rarity Probability Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(IronPanel)
+                ) {
+                    EquipRarity.entries.forEach { r ->
+                        val pct = odds[r] ?: 0f
+                        if (pct > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(pct)
+                                    .fillMaxSize()
+                                    .background(r.color)
+                            )
+                        }
+                    }
+                }
+
+                // Odds Legend
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    EquipRarity.entries.forEach { r ->
+                        val pct = odds[r] ?: 0f
+                        if (pct > 0f) {
+                            Text(
+                                text = "${r.shortLabel}${"%.0f".format(pct)}%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                color = r.color,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // 1x and 10x Forge Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GothicActionButton(
+                        text = "锻造 ×1 (180铁/45钢)",
+                        onClick = { onForgeEquip(1) },
+                        testTag = "forge_equip_1x_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "⚡ 连续锻造 ×10",
+                        onClick = { onForgeEquip(10) },
+                        isCrimson = true,
+                        testTag = "forge_equip_10x_button",
+                        modifier = Modifier.weight(1.1f)
+                    )
+                }
+
+                // Auto-Forge + Auto-Smelt (Bound to ¥68 Monthly Card)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.autoForgeMonthCardOwned) {
+                                if (state.autoForgeEnabled) "✓ 自动锻造+自动熔炼运行中（每4秒）" else "高阶月卡已激活 · 可一键托管锻造"
+                            } else {
+                                "🔒 自动锻造 + 自动熔炼低品装备（¥68 高级月卡）"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state.autoForgeEnabled) CrtGreen else Color(0xFFFF79C6),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    GothicActionButton(
+                        text = when {
+                            !state.autoForgeMonthCardOwned -> "¥68 解锁托管"
+                            state.autoForgeEnabled -> "暂停自动"
+                            else -> "开启自动"
+                        },
+                        onClick = onToggleAutoForge,
+                        isCrt = state.autoForgeEnabled,
+                        isCrimson = !state.autoForgeMonthCardOwned,
+                        testTag = "toggle_auto_forge_button"
+                    )
+                }
+
+                if (state.autoForgeMonthCardOwned) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("自动熔炼阈值:", style = MaterialTheme.typography.labelSmall, color = Parchment)
+                        listOf(EquipRarity.WHITE, EquipRarity.GREEN, EquipRarity.BLUE, EquipRarity.PURPLE).forEach { r ->
+                            ClickableChip(
+                                label = "${r.shortLabel}及以下",
+                                selected = state.autoSmeltBelowRarity == r,
+                                accent = r.color,
+                                onClick = { onSelectAutoSmeltThreshold(r) }
+                            )
+                        }
+                    }
+                }
             }
         }
     }

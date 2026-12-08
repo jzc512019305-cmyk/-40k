@@ -58,9 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.game.data.PortraitPromptsData
 import com.example.game.model.GameTab
 import com.example.game.model.OfflineReport
 import com.example.game.viewmodel.GameViewModel
+import com.example.ui.components.ArtStudioDialog
 import com.example.ui.components.CrtTerminalBox
 import com.example.ui.components.GmDebugDialog
 import com.example.ui.components.GmFloatingGearButton
@@ -70,12 +72,15 @@ import com.example.ui.components.TopResourceHud
 import com.example.ui.components.WaxSealBadge
 import com.example.ui.screens.BestiaryOverlay
 import com.example.ui.screens.BridgeSalvageScreen
+import com.example.ui.screens.CargoHoldDialog
+import com.example.ui.screens.ChestOpenResultDialog
 import com.example.ui.screens.EquipGachaRevealDialog
 import com.example.ui.screens.ExpeditionScreen
 import com.example.ui.screens.GachaRevealOverlay
 import com.example.ui.screens.GeneSmelterDialog
 import com.example.ui.screens.HeroDetailOverlay
 import com.example.ui.screens.ImperialSupplyScreen
+import com.example.ui.screens.ManpowerRecruitDialog
 import com.example.ui.screens.PixelBattleOverlay
 import com.example.ui.screens.StarSectorScreen
 import com.example.ui.theme.BrassBright
@@ -115,6 +120,11 @@ fun StarWarrantApp(
     val showBestiary by viewModel.showBestiaryOverlay.collectAsStateWithLifecycle()
     val showSmelter by viewModel.showSmelterDialog.collectAsStateWithLifecycle()
     val showGm by viewModel.showGmPanel.collectAsStateWithLifecycle()
+    val showArtStudio by viewModel.showArtStudio.collectAsStateWithLifecycle()
+    val artStudioInitialTab by viewModel.artStudioInitialTab.collectAsStateWithLifecycle()
+    val showManpowerRecruit by viewModel.showManpowerRecruit.collectAsStateWithLifecycle()
+    val showCargoHold by viewModel.showCargoHold.collectAsStateWithLifecycle()
+    val chestOpenResult by viewModel.chestOpenResult.collectAsStateWithLifecycle()
     val gachaReveal by viewModel.gachaReveal.collectAsStateWithLifecycle()
     val equipGachaReveal by viewModel.equipGachaReveal.collectAsStateWithLifecycle()
     val toastMsg by viewModel.toastMessage.collectAsStateWithLifecycle()
@@ -161,6 +171,8 @@ fun StarWarrantApp(
                 topBar = {
                     TopResourceHud(
                         state = state,
+                        onOpenManpowerRecruit = { viewModel.toggleManpowerRecruit(true) },
+                        onOpenCargoHold = { viewModel.toggleCargoHold(true) },
                         modifier = Modifier.statusBarsPadding()
                     )
                 },
@@ -184,7 +196,9 @@ fun StarWarrantApp(
                             cabinCostProvider = { type, lvl -> viewModel.cabinUpgradeCosts(type, lvl) },
                             onSalvageCollected = viewModel::onSalvageCollected,
                             onUpgradeCabin = viewModel::upgradeCabin,
-                            onForgeOrangeGear = viewModel::forgeOrangeGear,
+                            onForgeEquip = viewModel::forgeEquipmentFromFoundry,
+                            onToggleAutoForge = viewModel::toggleAutoForge,
+                            onSelectAutoSmeltThreshold = viewModel::setAutoSmeltThreshold,
                             onAssignHero = viewModel::assignHeroToCabin,
                             onQuickNavigateSupply = { viewModel.selectTab(GameTab.SUPPLY) }
                         )
@@ -194,6 +208,7 @@ fun StarWarrantApp(
                             activeAuras = activeAuras,
                             onLaunchBattle = viewModel::openBattle,
                             onSelectPlanet = viewModel::selectPlanet,
+                            onClaimPlanetMilestone = viewModel::claimPlanetMilestone,
                             onOpenBestiary = { viewModel.toggleBestiary(true) },
                             onOpenSmelter = { viewModel.toggleSmelter(true) },
                             onSwapSlots = viewModel::swapSquadSlots,
@@ -203,9 +218,13 @@ fun StarWarrantApp(
                         GameTab.SECTOR -> StarSectorScreen(
                             state = state,
                             squadPower = squadPower,
+                            onSelectSector = viewModel::selectStarSector,
+                            onSimulateBattleRound = { viewModel.simulateSectorWarRound(rounds = 1, silent = false) },
                             onClaimAllianceAid = viewModel::claimAllianceAid,
                             onClaimAllianceLoot = viewModel::claimAllianceLootChest,
                             onAttackNode = viewModel::attackSectorNode,
+                            onReinforceNode = viewModel::reinforceFriendlyNode,
+                            onCrystalRepairNode = viewModel::crystalRepairFriendlyNode,
                             onRepairFleet = viewModel::repairFleetDurability
                         )
                         GameTab.SUPPLY -> ImperialSupplyScreen(
@@ -235,7 +254,6 @@ fun StarWarrantApp(
                         state = state,
                         onStarUp = { viewModel.starUpHero(heroId) },
                         onUpgradeWeapon = { viewModel.upgradeHeroWeapon(heroId) },
-                        onOneTapEquipGear = { viewModel.oneTapEquipOrangeGear(heroId) },
                         onOneTapEquipBest8 = { viewModel.oneTapEquipBest8(heroId) },
                         onOneTapUpgradeAll8 = { viewModel.oneTapUpgradeAll8(heroId) },
                         onOneTapDismantleLow = viewModel::oneTapDismantleLowEquipments,
@@ -244,6 +262,7 @@ fun StarWarrantApp(
                         onUpgradeEquipOne = viewModel::upgradeEquipmentOne,
                         onUpgradeEquipMax = viewModel::upgradeEquipmentMax,
                         onCustomPortraitPicked = { uri -> viewModel.updateHeroCustomPortrait(heroId, uri) },
+                        onOpenArtStudio = { viewModel.openArtStudio(initialTab = 1) },
                         onClose = viewModel::closeHeroDetail
                     )
                 }
@@ -352,7 +371,54 @@ fun StarWarrantApp(
         )
     }
 
-    // Collapsible GM Debugger Dialog (v3 with Lilith, 8-Slot Prismatic Set, 30 Gear, Portrait JSON)
+    // Global 【舰舱货仓（背包）】 Dialog
+    if (showCargoHold) {
+        CargoHoldDialog(
+            state = state,
+            onOpenChest = viewModel::openChest,
+            onUseRecruitmentOrder = viewModel::useRecruitmentOrder,
+            onToggleEquipLock = viewModel::toggleEquipLock,
+            onDismantleSingleEquip = viewModel::dismantleSingleEquip,
+            onDismantleLowUnlocked = viewModel::oneTapDismantleLowEquipments,
+            onDismiss = { viewModel.toggleCargoHold(false) }
+        )
+    }
+
+    // Flashy Chest Opening Settlement Dialog
+    chestOpenResult?.let { result ->
+        ChestOpenResultDialog(
+            result = result,
+            onDismiss = viewModel::dismissChestOpenResult
+        )
+    }
+
+    // 【星区征兵署】 Manpower Recruitment Dialog
+    if (showManpowerRecruit) {
+        ManpowerRecruitDialog(
+            state = state,
+            onExchangeScrapStarch = viewModel::exchangeManpowerScrapStarch,
+            onExchangeCrystals = viewModel::exchangeManpowerCrystals,
+            onUseRecruitmentOrder = viewModel::useRecruitmentOrder,
+            onTriggerLilithManpowerPack = viewModel::triggerLilithManpowerPack,
+            onDismiss = { viewModel.toggleManpowerRecruit(false) }
+        )
+    }
+
+    // 【高清立绘工坊】 Persistent Art Studio Dialog
+    if (showArtStudio) {
+        ArtStudioDialog(
+            state = state,
+            initialTab = artStudioInitialTab,
+            onUploadSingleArt = viewModel::uploadSingleArt,
+            onBatchUploadArt = viewModel::batchUploadArt,
+            onDeleteArt = viewModel::deleteCustomArt,
+            onRequestAiPortrait = viewModel::requestAiPortrait,
+            onShowToast = viewModel::showToast,
+            onDismiss = viewModel::closeArtStudio
+        )
+    }
+
+    // Collapsible GM Debugger Dialog (v4 with Art Studio, Manpower, Stage 49/99, Chests, 3-Sector SLG)
     if (showGm) {
         GmDebugDialog(
             state = state,
@@ -363,6 +429,12 @@ fun StarWarrantApp(
             onAddAllEnemyKills = viewModel::gmAddAllEnemyKills,
             onGrantUniversalShards200 = viewModel::gmGrantUniversalShards200,
             onSummonLilithPopup = viewModel::gmSummonLilithPopup,
+            onOpenArtStudio = { viewModel.openArtStudio(initialTab = 0) },
+            onFillManpowerAndOrders20 = viewModel::gmFillManpowerAndOrders20,
+            onJumpPlanetStage = viewModel::gmJumpPlanetStage,
+            onGrantAllChests3 = viewModel::gmGrantAllChests3,
+            onLiberateCurrentSector = viewModel::gmLiberateCurrentSector,
+            onTrigger5WarRounds = viewModel::gmTrigger5WarRounds,
             onGrantFullPrismatic8Set = viewModel::gmGrantFullPrismatic8Set,
             onGrantRandom30Equipments = viewModel::gmGrantRandom30Equipments,
             onImportPortraitMappingJson = viewModel::gmImportPortraitMappingJson,
@@ -378,8 +450,13 @@ fun StarWarrantApp(
         TemptationRechargeModal(
             popup = popup,
             nowMs = state.nowMs,
-            customTemptressUri = state.customTemptressUri,
-            onCustomTemptressPicked = viewModel::updateCustomTemptressUri,
+            customTemptressUri = state.customArtPaths[PortraitPromptsData.LILITH_ART_KEY] ?: state.customTemptressUri,
+            onCustomTemptressPicked = { uri -> viewModel.uploadSingleArt(PortraitPromptsData.LILITH_ART_KEY, uri) },
+            onResetTemptressArt = { viewModel.deleteCustomArt(PortraitPromptsData.LILITH_ART_KEY) },
+            onOpenArtStudioForLilith = {
+                viewModel.dismissActivePopup()
+                viewModel.openArtStudio(initialTab = 0)
+            },
             onBuySandbox = viewModel::buyFlashOfferSandbox,
             onDismiss = viewModel::dismissActivePopup
         )

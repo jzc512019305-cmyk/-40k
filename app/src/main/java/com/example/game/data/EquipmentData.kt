@@ -378,4 +378,97 @@ object EquipmentData {
         generateEquipment(EquipSlot.HANDS, EquipRarity.GREEN, null, level = 2, equippedHeroId = null),
         generateEquipment(EquipSlot.CLOAK, EquipRarity.PURPLE, EquipSet.MACHINE_OVERDRIVE, level = 3, equippedHeroId = "omega")
     )
+
+    /**
+     * Forge probability distribution based on GEAR_FOUNDRY level:
+     * - Lv 1~5: White/Green/Blue dominant, tiny Purple chance
+     * - Lv 6~15: Unlocks Orange legendary set drops
+     * - Lv 16~25: Unlocks Red mythic set drops
+     * - Lv 26+: Unlocks Prismatic supreme equipment drops!
+     */
+    fun forgeOddsForLevel(foundryLevel: Int): Map<EquipRarity, Float> {
+        return when {
+            foundryLevel <= 5 -> {
+                val purple = (2f + (foundryLevel - 1) * 1.5f).coerceAtMost(8f)
+                val blue = (18f + (foundryLevel - 1) * 3f).coerceAtMost(30f)
+                val green = 34f
+                val white = (100f - purple - blue - green).coerceAtLeast(10f)
+                linkedMapOf(
+                    EquipRarity.WHITE to white,
+                    EquipRarity.GREEN to green,
+                    EquipRarity.BLUE to blue,
+                    EquipRarity.PURPLE to purple,
+                    EquipRarity.ORANGE to 0f,
+                    EquipRarity.RED to 0f,
+                    EquipRarity.PRISMATIC to 0f
+                )
+            }
+            foundryLevel <= 15 -> {
+                val step = foundryLevel - 5
+                val orange = (3f + step * 0.9f).coerceAtMost(12f)
+                val purple = (14f + step * 0.9f).coerceAtMost(23f)
+                val blue = 28f
+                val green = (27f - step * 0.8f).coerceAtLeast(18f)
+                val white = (100f - orange - purple - blue - green).coerceAtLeast(5f)
+                linkedMapOf(
+                    EquipRarity.WHITE to white,
+                    EquipRarity.GREEN to green,
+                    EquipRarity.BLUE to blue,
+                    EquipRarity.PURPLE to purple,
+                    EquipRarity.ORANGE to orange,
+                    EquipRarity.RED to 0f,
+                    EquipRarity.PRISMATIC to 0f
+                )
+            }
+            foundryLevel <= 25 -> {
+                val step = foundryLevel - 15
+                val red = (2.0f + step * 0.45f).coerceAtMost(6.5f)
+                val orange = (13f + step * 0.5f).coerceAtMost(18f)
+                val purple = 26f
+                val blue = 25f
+                val green = (18f - step * 0.5f).coerceAtLeast(12f)
+                val white = (100f - red - orange - purple - blue - green).coerceAtLeast(3f)
+                linkedMapOf(
+                    EquipRarity.WHITE to white,
+                    EquipRarity.GREEN to green,
+                    EquipRarity.BLUE to blue,
+                    EquipRarity.PURPLE to purple,
+                    EquipRarity.ORANGE to orange,
+                    EquipRarity.RED to red,
+                    EquipRarity.PRISMATIC to 0f
+                )
+            }
+            else -> {
+                val extra = (foundryLevel - 25).coerceAtMost(20)
+                val prism = (1.2f + extra * 0.15f).coerceAtMost(4.2f)
+                val red = (7.5f + extra * 0.25f).coerceAtMost(12.5f)
+                val orange = 20f
+                val purple = 27f
+                val blue = 22f
+                val green = (14f - extra * 0.2f).coerceAtLeast(8f)
+                val white = (100f - prism - red - orange - purple - blue - green).coerceAtLeast(2f)
+                linkedMapOf(
+                    EquipRarity.WHITE to white,
+                    EquipRarity.GREEN to green,
+                    EquipRarity.BLUE to blue,
+                    EquipRarity.PURPLE to purple,
+                    EquipRarity.ORANGE to orange,
+                    EquipRarity.RED to red,
+                    EquipRarity.PRISMATIC to prism
+                )
+            }
+        }
+    }
+
+    fun rollForgeRarity(foundryLevel: Int): EquipRarity {
+        val odds = forgeOddsForLevel(foundryLevel)
+        var roll = Random.nextFloat() * 100f
+        for ((rarity, pct) in odds) {
+            if (pct <= 0f) continue
+            if (roll <= pct) return rarity
+            roll -= pct
+        }
+        return EquipRarity.BLUE
+    }
 }
+

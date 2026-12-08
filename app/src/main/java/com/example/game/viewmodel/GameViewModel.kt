@@ -1,16 +1,24 @@
 package com.example.game.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.game.data.ArtStorageManager
 import com.example.game.data.EnemiesData
 import com.example.game.data.EquipmentData
 import com.example.game.data.GameRepository
 import com.example.game.data.HeroCatalog
 import com.example.game.data.HeroesData
 import com.example.game.data.PlanetsData
+import com.example.game.data.PortraitAiResult
+import com.example.game.data.PortraitPromptsData
+import com.example.game.data.SectorMapData
+import com.example.game.data.UnprovisionedPortraitAiRepository
 import com.example.game.model.BestiarySealTier
 import com.example.game.model.CabinType
+import com.example.game.model.ChestOpenResult
+import com.example.game.model.ChestType
 import com.example.game.model.EquipGachaRevealState
 import com.example.game.model.EquipRarity
 import com.example.game.model.EquipSet
@@ -26,6 +34,9 @@ import com.example.game.model.HeroInstance
 import com.example.game.model.HeroRarity
 import com.example.game.model.OfflineReport
 import com.example.game.model.PlanetDropSpecialty
+import com.example.game.model.PlanetMilestoneTier
+import com.example.game.model.SectorBattleLog
+import com.example.game.model.SlgFaction
 import com.example.game.model.TemptationRewardKind
 import com.example.game.model.TemptationTriggerType
 import org.json.JSONObject
@@ -43,6 +54,7 @@ data class ProductionRates(
     val scrapPerSec: Double,
     val ceramitePerSec: Double,
     val fuelPerSec: Double,
+    val starchPerSec: Double,
     val globalMultiplier: Double
 )
 
@@ -78,6 +90,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _showGmPanel = MutableStateFlow(false)
     val showGmPanel: StateFlow<Boolean> = _showGmPanel.asStateFlow()
 
+    private val _showArtStudio = MutableStateFlow(false)
+    val showArtStudio: StateFlow<Boolean> = _showArtStudio.asStateFlow()
+
+    private val _artStudioInitialTab = MutableStateFlow(0)
+    val artStudioInitialTab: StateFlow<Int> = _artStudioInitialTab.asStateFlow()
+
+    private val _showManpowerRecruit = MutableStateFlow(false)
+    val showManpowerRecruit: StateFlow<Boolean> = _showManpowerRecruit.asStateFlow()
+
+    private val _showCargoHold = MutableStateFlow(false)
+    val showCargoHold: StateFlow<Boolean> = _showCargoHold.asStateFlow()
+
+    private val _chestOpenResult = MutableStateFlow<ChestOpenResult?>(null)
+    val chestOpenResult: StateFlow<ChestOpenResult?> = _chestOpenResult.asStateFlow()
+
     private val _gachaReveal = MutableStateFlow<GachaRevealState?>(null)
     val gachaReveal: StateFlow<GachaRevealState?> = _gachaReveal.asStateFlow()
 
@@ -90,6 +117,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _offlineReport = MutableStateFlow<OfflineReport?>(null)
     val offlineReport: StateFlow<OfflineReport?> = _offlineReport.asStateFlow()
 
+    private val portraitAiRepository = UnprovisionedPortraitAiRepository()
     private var tickCounter = 0
 
     init {
@@ -102,10 +130,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val sGain = (rates.scrapPerSec * elapsedSec).toLong()
                 val cGain = (rates.ceramitePerSec * elapsedSec).toLong()
                 val fGain = (rates.fuelPerSec * elapsedSec).toLong()
+                val stGain = (rates.starchPerSec * elapsedSec).toLong()
+                val mpGain = (elapsedSec / loaded.manpowerRegenIntervalSec.coerceAtLeast(8)).toInt()
                 val updated = loaded.copy(
                     scrap = loaded.scrap + sGain,
                     ceramite = loaded.ceramite + cGain,
                     fuel = loaded.fuel + fGain,
+                    starch = loaded.starch + stGain,
+                    manpower = (loaded.manpower + mpGain).coerceAtMost(maxOf(loaded.manpower, loaded.maxManpower)),
                     lastSavedMs = now,
                     nowMs = now
                 )
@@ -132,15 +164,45 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         (s.fleetDurability + 12).coerceAtMost(2000)
                     } else s.fleetDurability
 
-                    s.copy(
+                    // Natural Manpower Regeneration
+                    val maxMp = s.maxManpower
+                    var newMp = s.manpower
+                    var newRegenAcc = s.manpowerRegenAccSec
+                    if (newMp < maxMp) {
+                        newRegenAcc++
+                        if (newRegenAcc >= s.manpowerRegenIntervalSec) {
+                            newMp = (newMp + 1).coerceAtMost(maxMp)
+                            newRegenAcc = 0
+                        }
+                    } else {
+                        newRegenAcc = 0
+                    }
+
+                    var nextState = s.copy(
                         scrap = s.scrap + rates.scrapPerSec.roundToInt().coerceAtLeast(1),
                         ceramite = s.ceramite + rates.ceramitePerSec.roundToInt(),
                         fuel = s.fuel + rates.fuelPerSec.roundToInt(),
+                        starch = s.starch + rates.starchPerSec.roundToInt().coerceAtLeast(1),
+                        manpower = newMp,
+                        manpowerRegenAccSec = newRegenAcc,
                         fleetDurability = newDurability,
                         activePopup = expiredPopup,
                         nowMs = now
                     )
+
+                    // Auto-Forge Tick (every 4s if ¥68 monthly card enabled)
+                    if (tickCounter % 4 == 0 && nextState.autoForgeMonthCardOwned && nextState.autoForgeEnabled) {
+                        nextState = runAutoForgeSingleTick(nextState)
+                    }
+
+                    nextState
                 }
+
+                // Dynamic 5-Faction SLG AI War Simulation every 25s
+                if (tickCounter % 25 == 0) {
+                    simulateSectorWarRound(rounds = 1, silent = true)
+                }
+
                 if (tickCounter % 5 == 0) {
                     repository.saveState(_state.value)
                 }
@@ -154,6 +216,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleBestiary(show: Boolean) { _showBestiaryOverlay.value = show }
     fun toggleSmelter(show: Boolean) { _showSmelterDialog.value = show }
     fun toggleGmPanel(show: Boolean) { _showGmPanel.value = show }
+    fun openArtStudio(initialTab: Int = 0) {
+        _artStudioInitialTab.value = initialTab
+        _showArtStudio.value = true
+    }
+    fun closeArtStudio() { _showArtStudio.value = false }
+    fun toggleManpowerRecruit(show: Boolean) { _showManpowerRecruit.value = show }
+    fun toggleCargoHold(show: Boolean) { _showCargoHold.value = show }
+    fun dismissChestOpenResult() { _chestOpenResult.value = null }
     fun dismissGachaReveal() { _gachaReveal.value = null }
     fun dismissEquipGachaReveal() { _equipGachaReveal.value = null }
     fun dismissOfflineReport() { _offlineReport.value = null }
@@ -162,11 +232,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun showToast(msg: String) { _toastMessage.value = msg }
 
     fun openBattle() {
-        if (_state.value.squadSlots.none { it != null }) {
+        val st = _state.value
+        if (st.squadSlots.none { it != null }) {
             showToast("请至少编入 1 名远征英雄再出击！")
             return
         }
+        val isBoss = st.currentPlanetStage % 5 == 0
+        val mpCost = if (isBoss) 20 else 10
+        if (st.manpower < mpCost) {
+            _showManpowerRecruit.value = true
+            showToast("兵力不足！本次远征需 $mpCost 兵力（当前 ${st.manpower}），已打开【星区征兵署】！")
+            return
+        }
+        _state.update { it.copy(manpower = (it.manpower - mpCost).coerceAtLeast(0)) }
         _showBattleOverlay.value = true
+        persistAsync()
     }
 
     fun closeBattle() { _showBattleOverlay.value = false }
@@ -217,8 +297,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val scrapPerSec = (6.0 + tractorLvl * 4.5) * tractorBonus * globalMult
         val ceramitePerSec = (1.5 + forgeLvl * 1.6) * forgeBonus * globalMult
         val fuelPerSec = (1.2 + fuelLvl * 1.4) * fuelBonus * globalMult
+        val starchPerSec = (4.2 + starchLvl * 3.5) * starchHeroMult * globalMult
 
-        return ProductionRates(scrapPerSec, ceramitePerSec, fuelPerSec, globalMult)
+        return ProductionRates(scrapPerSec, ceramitePerSec, fuelPerSec, starchPerSec, globalMult)
     }
 
     fun cabinUpgradeCosts(type: CabinType, currentLevel: Int): Pair<Long, Long> {
@@ -293,26 +374,216 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         persistAsync()
     }
 
-    fun forgeOrangeGear() {
-        val s = _state.value
-        val foundryLvl = s.cabins[CabinType.GEAR_FOUNDRY]?.level ?: 1
+    private fun foundryUnitCost(s: GameState): Pair<Long, Long> {
         val discount = (1.0 - (computeCabinBonusPct(s, CabinType.GEAR_FOUNDRY) * 0.002).coerceAtMost(0.35))
-        val scrapCost = (420 * discount).toLong()
-        val ceramiteCost = (110 * discount).toLong()
-        if (s.scrap < scrapCost || s.ceramite < ceramiteCost) {
-            showToast("锻造需 $scrapCost 废铁 与 $ceramiteCost 陶钢")
-            return
-        }
-        val bonusCount = if (foundryLvl >= 5) 2 else 1
-        _state.update { st ->
-            st.copy(
-                scrap = st.scrap - scrapCost,
-                ceramite = st.ceramite - ceramiteCost,
-                forgedOrangeGear = st.forgedOrangeGear + bonusCount
+        return (180 * discount).toLong().coerceAtLeast(60L) to (45 * discount).toLong().coerceAtLeast(15L)
+    }
+
+    private fun runAutoForgeSingleTick(s: GameState): GameState {
+        val (scrapCost, ceramiteCost) = foundryUnitCost(s)
+        if (s.scrap < scrapCost || s.ceramite < ceramiteCost) return s
+        val foundryLvl = s.cabins[CabinType.GEAR_FOUNDRY]?.level ?: 1
+        val rolledRarity = EquipmentData.rollForgeRarity(foundryLvl)
+        val item = EquipmentData.generateEquipment(rarity = rolledRarity)
+        val baseStones = 25L + foundryLvl * 4L
+        return if (rolledRarity.ordinal < s.autoSmeltBelowRarity.ordinal) {
+            s.copy(
+                scrap = s.scrap - scrapCost,
+                ceramite = s.ceramite - ceramiteCost,
+                starforgeStones = s.starforgeStones + baseStones + rolledRarity.dismantleStones
+            )
+        } else {
+            s.copy(
+                scrap = s.scrap - scrapCost,
+                ceramite = s.ceramite - ceramiteCost,
+                starforgeStones = s.starforgeStones + baseStones,
+                equipments = s.equipments + item
             )
         }
-        showToast("机魂锻造成功！获得 军规橙装 x$bonusCount")
+    }
+
+    fun forgeEquipmentFromFoundry(count: Int) {
+        val st = _state.value
+        val (unitScrap, unitCeramite) = foundryUnitCost(st)
+        val totalScrap = unitScrap * count
+        val totalCeramite = unitCeramite * count
+        if (st.scrap < totalScrap || st.ceramite < totalCeramite) {
+            showToast("锻造 ×$count 需 $totalScrap 废铁 与 $totalCeramite 陶钢")
+            return
+        }
+        val foundryLvl = st.cabins[CabinType.GEAR_FOUNDRY]?.level ?: 1
+        val allRolled = List(count) {
+            EquipmentData.generateEquipment(rarity = EquipmentData.rollForgeRarity(foundryLvl))
+        }
+        val autoSmelt = st.autoForgeMonthCardOwned && st.autoForgeEnabled
+        val kept = mutableListOf<EquipmentItem>()
+        var smeltedCount = 0
+        var smeltStones = 0L
+        allRolled.forEach { eq ->
+            if (autoSmelt && eq.rarity.ordinal < st.autoSmeltBelowRarity.ordinal) {
+                smeltedCount++
+                smeltStones += eq.rarity.dismantleStones
+            } else {
+                kept.add(eq)
+            }
+        }
+        val byproductStones = count * (25L + foundryLvl * 4L)
+        val totalStones = byproductStones + smeltStones
+
+        _state.update { cur ->
+            cur.copy(
+                scrap = cur.scrap - totalScrap,
+                ceramite = cur.ceramite - totalCeramite,
+                starforgeStones = cur.starforgeStones + totalStones,
+                equipments = cur.equipments + kept
+            )
+        }
+        if (count >= 10) {
+            val best = allRolled.maxByOrNull { it.rarity.ordinal * 10000 + EquipmentData.itemPowerScore(it) } ?: allRolled.first()
+            _equipGachaReveal.value = EquipGachaRevealState(allRolled, best)
+            if (smeltedCount > 0) {
+                showToast("锻造 ×10 完成！自动分解低品 ${smeltedCount} 件，共获星铸强化石 +$totalStones！")
+            }
+        } else {
+            val item = allRolled.first()
+            val msg = if (smeltedCount > 0) {
+                "锻出【${item.rarity.shortLabel}·${item.name}】已自动熔炼 → 强化石 +$totalStones！"
+            } else {
+                "锻造成功！【${item.rarity.shortLabel}·${item.name}】入军械库，副产强化石 +$totalStones！"
+            }
+            showToast(msg)
+        }
         persistAsync()
+    }
+
+    fun toggleAutoForge() {
+        val st = _state.value
+        if (!st.autoForgeMonthCardOwned) {
+            val popup = buildFlashOffer(
+                id = "lilith_autoforge_68_${System.currentTimeMillis()}",
+                title = "机魂永动月卡 · 莉莉丝锻造托管契约",
+                subtitle = "解锁【自动连续锻造 + 低品自动分解换强化石】特权，睡前挂机一夜满仓神装！",
+                triggerReason = "锻造炉自动挂机特权",
+                heroId = "cawlton",
+                shardsReward = 0,
+                crystalsReward = 1980,
+                priceRmb = 68,
+                triggerType = TemptationTriggerType.ARMAMENT_PACK,
+                rewardKind = TemptationRewardKind.AUTO_FORGE_MONTHLY_68,
+                rebateLabel = "尊享月卡 900% 返利",
+                stonesReward = 5000L
+            )
+            _state.update { it.copy(activePopup = popup) }
+            return
+        }
+        val next = !st.autoForgeEnabled
+        _state.update { it.copy(autoForgeEnabled = next) }
+        showToast(if (next) "机魂自动连续锻造已开启（每4秒自动打造）！" else "已暂停自动锻造")
+        persistAsync()
+    }
+
+    fun setAutoSmeltThreshold(rarity: EquipRarity) {
+        _state.update { it.copy(autoSmeltBelowRarity = rarity) }
+        showToast("自动分解阈值已设为：低于【${rarity.shortLabel}】自动熔炼换强化石")
+        persistAsync()
+    }
+
+    // --- Manpower Recruitment & Economic Sinks ---
+
+    fun exchangeManpowerScrapStarch() {
+        val st = _state.value
+        if (st.dailyScrapRecruitCount >= 3) {
+            showToast("今日废铁+淀粉征募次数已用完（3/3）")
+            return
+        }
+        if (st.scrap < 5000L || st.starch < 2000L) {
+            showToast("物资不足：需要 5,000 废铁 与 2,000 合成淀粉")
+            return
+        }
+        _state.update { cur ->
+            cur.copy(
+                scrap = cur.scrap - 5000L,
+                starch = cur.starch - 2000L,
+                manpower = cur.manpower + 30,
+                dailyScrapRecruitCount = cur.dailyScrapRecruitCount + 1
+            )
+        }
+        showToast("物资征募完成！兵力 +30（剩余 ${2 - st.dailyScrapRecruitCount}/3 次）")
+        persistAsync()
+    }
+
+    fun exchangeManpowerCrystals() {
+        val st = _state.value
+        if (st.dailyCrystalRecruitCount >= 5) {
+            showToast("今日虚空晶急征次数已用完（5/5）")
+            return
+        }
+        val cost = 150L + st.dailyCrystalRecruitCount * 75L
+        if (st.voidCrystals < cost) {
+            showToast("虚空晶不足（当前需 $cost 晶）")
+            return
+        }
+        _state.update { cur ->
+            cur.copy(
+                voidCrystals = cur.voidCrystals - cost,
+                manpower = cur.manpower + 50,
+                dailyCrystalRecruitCount = cur.dailyCrystalRecruitCount + 1
+            )
+        }
+        showToast("虚空晶急征生效！兵力 +50")
+        persistAsync()
+    }
+
+    fun useRecruitmentOrder() {
+        val st = _state.value
+        if (st.recruitmentOrders <= 0) {
+            showToast("货仓中没有可用的【帝国征兵令】")
+            return
+        }
+        _state.update { cur ->
+            cur.copy(
+                recruitmentOrders = cur.recruitmentOrders - 1,
+                manpower = cur.manpower + 60
+            )
+        }
+        showToast("使用【帝国征兵令】×1！军团兵力立增 +60！")
+        persistAsync()
+    }
+
+    fun triggerLilithManpowerPack(kind: TemptationRewardKind) {
+        _showManpowerRecruit.value = false
+        val popup = if (kind == TemptationRewardKind.MANPOWER_PACK_6) {
+            buildFlashOffer(
+                id = "lilith_mp6_${System.currentTimeMillis()}",
+                title = "紧急征兵契约 · 莉莉丝的军团急援",
+                subtitle = "立得 300 兵力 + 帝国征兵令 ×3 + 680 虚空晶，立刻重返远征与星域前线！",
+                triggerReason = "星区征兵署·¥6紧急征兵包",
+                heroId = "gore",
+                shardsReward = 0,
+                crystalsReward = 680,
+                priceRmb = 6,
+                triggerType = TemptationTriggerType.RESOURCE_SHORTAGE,
+                rewardKind = TemptationRewardKind.MANPOWER_PACK_6,
+                rebateLabel = "紧急驰援 1000% 返利",
+                stonesReward = 600L
+            )
+        } else {
+            buildFlashOffer(
+                id = "lilith_mp30_${System.currentTimeMillis()}",
+                title = "无畏军团兵源箱 · 永久兵力扩容契约",
+                subtitle = "立得 1,500 兵力 + 永久兵力上限 +50 + 征兵令 ×8，助您横扫三大星区！",
+                triggerReason = "星区征兵署·¥30无畏兵源箱",
+                heroId = "tielong",
+                shardsReward = 0,
+                crystalsReward = 1980,
+                priceRmb = 30,
+                triggerType = TemptationTriggerType.RESOURCE_SHORTAGE,
+                rewardKind = TemptationRewardKind.MANPOWER_PACK_30,
+                rebateLabel = "超值兵源 1200% 返利",
+                stonesReward = 2000L
+            )
+        }
+        _state.update { it.copy(activePopup = popup) }
     }
 
     fun assignHeroToCabin(cabinType: CabinType, heroId: String?) {
@@ -536,46 +807,147 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         persistAsync()
     }
 
-    fun oneTapEquipOrangeGear(heroId: String) {
-        val st = _state.value
-        val inst = st.heroes[heroId]?.takeIf { it.owned } ?: return
-        val freeSlots = (inst.maxGearSlots - inst.equippedOrangeGear).coerceAtLeast(0)
-        if (freeSlots == 0) {
-            showToast("当前星级橙装槽已穿戴满（升星解锁更多槽位）")
-            return
-        }
-        if (st.forgedOrangeGear <= 0) {
-            showToast("库存无锻造橙装，请前往【舰桥拾荒 → 装备锻造炉】打造！")
-            return
-        }
-        val toEquip = minOf(freeSlots, st.forgedOrangeGear)
-        _state.update { cur ->
-            val updated = cur.heroes.toMutableMap()
-            updated[heroId] = inst.copy(equippedOrangeGear = inst.equippedOrangeGear + toEquip)
-            cur.copy(
-                forgedOrangeGear = cur.forgedOrangeGear - toEquip,
-                heroes = updated
-            )
-        }
-        showToast("一键穿戴 $toEquip 件军规橙装，战力飙升！")
-        persistAsync()
-    }
-
     fun updateHeroCustomPortrait(heroId: String, uriString: String?) {
+        val artKey = "hero_$heroId"
+        if (uriString == null) {
+            deleteCustomArt(artKey)
+            return
+        }
+        if (uriString.startsWith("content://")) {
+            uploadSingleArt(artKey, Uri.parse(uriString))
+            return
+        }
         _state.update { cur ->
             val inst = cur.heroes[heroId] ?: return@update cur
             val updated = cur.heroes.toMutableMap()
             updated[heroId] = inst.copy(customPortraitUri = uriString)
-            cur.copy(heroes = updated)
+            cur.copy(
+                heroes = updated,
+                customArtPaths = cur.customArtPaths + (artKey to uriString)
+            )
         }
-        showToast(if (uriString != null) "已替换本地自定义立绘预览！" else "已恢复默认暗黑哥特立绘")
+        showToast("已替换并永久绑定高清立绘！")
         persistAsync()
     }
 
     fun updateCustomTemptressUri(uriString: String?) {
-        _state.update { it.copy(customTemptressUri = uriString) }
-        showToast(if (uriString != null) "已替换【靡音妖姬·莉莉丝】高清本地立绘！" else "已恢复默认莉莉丝立绘")
+        if (uriString == null) {
+            deleteCustomArt(PortraitPromptsData.LILITH_ART_KEY)
+            return
+        }
+        if (uriString.startsWith("content://")) {
+            uploadSingleArt(PortraitPromptsData.LILITH_ART_KEY, Uri.parse(uriString))
+            return
+        }
+        _state.update {
+            it.copy(
+                customTemptressUri = uriString,
+                customArtPaths = it.customArtPaths + (PortraitPromptsData.LILITH_ART_KEY to uriString)
+            )
+        }
+        showToast("已替换【靡音妖姬·莉莉丝】高清立绘！")
         persistAsync()
+    }
+
+    fun uploadSingleArt(artKey: String, uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = ArtStorageManager.saveFromUri(getApplication(), artKey, uri)
+            if (savedPath == null) {
+                showToast("读取图片失败，请重试选择本地高清图片")
+                return@launch
+            }
+            applySavedArtPath(artKey, savedPath)
+            showToast("高清立绘已永久写入本地资产库（重启不丢失）！")
+            persistAsync()
+        }
+    }
+
+    fun batchUploadArt(uris: List<Uri>) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            var matchedCount = 0
+            var unmatchedCount = 0
+            val savedMap = mutableMapOf<String, String>()
+            uris.forEach { uri ->
+                val name = ArtStorageManager.resolveDisplayName(ctx, uri)
+                val key = ArtStorageManager.matchArtKeyFromFilename(name)
+                if (key != null) {
+                    val savedPath = ArtStorageManager.saveFromUri(ctx, key, uri)
+                    if (savedPath != null) {
+                        savedMap[key] = savedPath
+                        matchedCount++
+                    }
+                } else {
+                    unmatchedCount++
+                }
+            }
+            if (savedMap.isNotEmpty()) {
+                _state.update { cur ->
+                    val heroesCopy = cur.heroes.toMutableMap()
+                    var newLilith = cur.customTemptressUri
+                    savedMap.forEach { (k, p) ->
+                        if (k == PortraitPromptsData.LILITH_ART_KEY) {
+                            newLilith = p
+                        } else if (k.startsWith("hero_")) {
+                            val hid = k.removePrefix("hero_")
+                            heroesCopy[hid]?.let { heroesCopy[hid] = it.copy(customPortraitUri = p) }
+                        }
+                    }
+                    cur.copy(
+                        customArtPaths = cur.customArtPaths + savedMap,
+                        customTemptressUri = newLilith,
+                        heroes = heroesCopy
+                    )
+                }
+                persistAsync()
+            }
+            val extra = if (unmatchedCount > 0) "（另有 $unmatchedCount 张未匹配文件名）" else ""
+            showToast("批量导入完成！成功绑定 $matchedCount 张高清立绘$extra")
+        }
+    }
+
+    fun deleteCustomArt(artKey: String) {
+        ArtStorageManager.deleteArt(getApplication(), artKey)
+        _state.update { cur ->
+            val updatedArt = cur.customArtPaths - artKey
+            val heroesCopy = cur.heroes.toMutableMap()
+            var newLilith = cur.customTemptressUri
+            if (artKey == PortraitPromptsData.LILITH_ART_KEY) {
+                newLilith = null
+            } else if (artKey.startsWith("hero_")) {
+                val hid = artKey.removePrefix("hero_")
+                heroesCopy[hid]?.let { heroesCopy[hid] = it.copy(customPortraitUri = null) }
+            }
+            cur.copy(
+                customArtPaths = updatedArt,
+                customTemptressUri = newLilith,
+                heroes = heroesCopy
+            )
+        }
+        showToast("已恢复该槽位的默认哥特塔罗纹章立绘")
+        persistAsync()
+    }
+
+    suspend fun requestAiPortrait(artKey: String, prompt: String): PortraitAiResult {
+        return portraitAiRepository.generatePortrait(artKey, prompt)
+    }
+
+    private fun applySavedArtPath(artKey: String, savedPath: String) {
+        _state.update { cur ->
+            val heroesCopy = cur.heroes.toMutableMap()
+            var newLilith = cur.customTemptressUri
+            if (artKey == PortraitPromptsData.LILITH_ART_KEY) {
+                newLilith = savedPath
+            } else if (artKey.startsWith("hero_")) {
+                val hid = artKey.removePrefix("hero_")
+                heroesCopy[hid]?.let { heroesCopy[hid] = it.copy(customPortraitUri = savedPath) }
+            }
+            cur.copy(
+                customArtPaths = cur.customArtPaths + (artKey to savedPath),
+                customTemptressUri = newLilith,
+                heroes = heroesCopy
+            )
+        }
     }
 
     // --- 8-Slot x 7-Rarity x 4-Set Equipment Management ---
@@ -734,13 +1106,46 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         persistAsync()
     }
 
+    fun toggleEquipLock(equipUid: String) {
+        _state.update { cur ->
+            cur.copy(
+                equipments = cur.equipments.map { eq ->
+                    if (eq.uid == equipUid) eq.copy(locked = !eq.locked) else eq
+                }
+            )
+        }
+        persistAsync()
+    }
+
+    fun dismantleSingleEquip(equipUid: String) {
+        val st = _state.value
+        val eq = st.equipments.find { it.uid == equipUid } ?: return
+        if (eq.equippedHeroId != null) {
+            showToast("请先卸下该装备再分解")
+            return
+        }
+        if (eq.locked) {
+            showToast("该装备已锁定防误删，请先解锁")
+            return
+        }
+        val stonesBack = eq.rarity.dismantleStones + (eq.level - 1) * 8L
+        _state.update { cur ->
+            cur.copy(
+                starforgeStones = cur.starforgeStones + stonesBack,
+                equipments = cur.equipments.filterNot { it.uid == equipUid }
+            )
+        }
+        showToast("分解【${eq.name}】→ 星铸强化石 +$stonesBack")
+        persistAsync()
+    }
+
     fun oneTapDismantleLowEquipments() {
         val st = _state.value
         val toDismantle = st.equipments.filter {
-            it.equippedHeroId == null && it.rarity.ordinal < EquipRarity.PURPLE.ordinal
+            it.equippedHeroId == null && !it.locked && it.rarity.ordinal < EquipRarity.PURPLE.ordinal
         }
         if (toDismantle.isEmpty()) {
-            showToast("军械库中没有多余的紫品以下闲置装备")
+            showToast("军械库中没有未锁定的紫品以下闲置装备")
             return
         }
         val stonesGain = toDismantle.sumOf { it.rarity.dismantleStones + (it.level - 1) * 8L }
@@ -751,15 +1156,94 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 equipments = cur.equipments.filterNot { it.uid in dismantleIds }
             )
         }
-        showToast("分解 ${toDismantle.size} 件白/绿/蓝多余装备 → 星铸强化石 +$stonesGain！")
+        showToast("分解 ${toDismantle.size} 件白/绿/蓝未锁定装备 → 星铸强化石 +$stonesGain！")
+        persistAsync()
+    }
+
+    fun openChest(type: ChestType, countRequested: Int) {
+        val st = _state.value
+        val avail = st.chests[type] ?: 0
+        val count = countRequested.coerceIn(1, avail)
+        if (avail <= 0) {
+            showToast("该宝箱库存不足")
+            return
+        }
+
+        val generatedEquips = mutableListOf<EquipmentItem>()
+        var stonesGain = 0L
+        var crystalsGain = 0L
+        var scrapGain = 0L
+        var ceramiteGain = 0L
+        var starchGain = 0L
+
+        repeat(count) {
+            when (type) {
+                ChestType.BLUE_EQUIP -> {
+                    generatedEquips.add(EquipmentData.generateEquipment(rarity = EquipRarity.BLUE))
+                    stonesGain += 120L
+                }
+                ChestType.PURPLE_SET -> {
+                    generatedEquips.add(EquipmentData.generateEquipment(rarity = EquipRarity.PURPLE, forcedSet = EquipSet.entries.random()))
+                    stonesGain += 320L
+                }
+                ChestType.ORANGE_SET -> {
+                    generatedEquips.add(EquipmentData.generateEquipment(rarity = EquipRarity.ORANGE, forcedSet = EquipSet.entries.random()))
+                    stonesGain += 750L
+                }
+                ChestType.RED_SET -> {
+                    generatedEquips.add(EquipmentData.generateEquipment(rarity = EquipRarity.RED, forcedSet = EquipSet.entries.random(), level = 5))
+                    stonesGain += 1800L
+                }
+                ChestType.PRISMATIC_EQUIP -> {
+                    generatedEquips.add(EquipmentData.generateEquipment(rarity = EquipRarity.PRISMATIC, forcedSet = EquipSet.CELESTIAL_PRISM, level = 8))
+                    stonesGain += 3500L
+                }
+                ChestType.PRISMATIC_WEAPON_SELECT -> {
+                    generatedEquips.add(EquipmentData.generateEquipment(slot = EquipSlot.WEAPON, rarity = EquipRarity.PRISMATIC, forcedSet = EquipSet.CELESTIAL_PRISM, level = 12))
+                    stonesGain += 5000L
+                }
+                ChestType.RESOURCE_SELECT -> {
+                    scrapGain += 6000L
+                    ceramiteGain += 1800L
+                    starchGain += 2500L
+                    crystalsGain += 240L
+                }
+            }
+        }
+
+        _state.update { cur ->
+            val updatedChests = cur.chests.toMutableMap()
+            val left = (avail - count).coerceAtLeast(0)
+            if (left == 0) updatedChests.remove(type) else updatedChests[type] = left
+            cur.copy(
+                chests = updatedChests,
+                equipments = cur.equipments + generatedEquips,
+                starforgeStones = cur.starforgeStones + stonesGain,
+                voidCrystals = cur.voidCrystals + crystalsGain,
+                scrap = cur.scrap + scrapGain,
+                ceramite = cur.ceramite + ceramiteGain,
+                starch = cur.starch + starchGain
+            )
+        }
+        _chestOpenResult.value = ChestOpenResult(
+            chestType = type,
+            countOpened = count,
+            equipments = generatedEquips,
+            stonesGained = stonesGain,
+            crystalsGained = crystalsGain,
+            scrapGained = scrapGain,
+            ceramiteGained = ceramiteGain,
+            starchGained = starchGain
+        )
         persistAsync()
     }
 
     fun performEquipGachaPull(count: Int) {
         val st = _state.value
+        val useEquipTickets = st.equipPullTickets >= count
         val cost = if (count == 10) 1600L else 180L
-        if (st.voidCrystals < cost) {
-            showToast("虚空晶不足（需 $cost 晶）")
+        if (!useEquipTickets && st.voidCrystals < cost) {
+            showToast("装备抽卡券与虚空晶不足（需 $cost 晶）")
             if (st.activePopup == null) triggerResourceShortagePopup("军械圣殿抽卡晶石不足")
             return
         }
@@ -793,7 +1277,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val best = pulled.maxByOrNull { it.rarity.ordinal * 10000 + EquipmentData.itemPowerScore(it) } ?: pulled.first()
         _state.update { cur ->
             cur.copy(
-                voidCrystals = cur.voidCrystals - cost,
+                equipPullTickets = if (useEquipTickets) cur.equipPullTickets - count else cur.equipPullTickets,
+                voidCrystals = if (useEquipTickets) cur.voidCrystals else cur.voidCrystals - cost,
                 equipGachaPity = pity,
                 equipments = cur.equipments + pulled
             )
@@ -952,23 +1437,30 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (victory) {
             val isBoss = pStage % 5 == 0
             val bossMult = if (isBoss) 2.2 else 1.0
+            val stageTierMult = when {
+                pStage >= 100 -> 4.0
+                pStage >= 50 -> 2.4
+                else -> 1.0
+            }
             var rewardCrystals = ((140L + pStage * 22L) * bossMult).toLong()
             var rewardScrap = ((240L + pStage * 48L) * bossMult).toLong()
             var rewardCeramite = ((45L + pStage * 12L) * bossMult).toLong()
             var rewardFuel = ((35L + pStage * 8L) * bossMult).toLong()
-            var rewardEssence = (18L * bossMult).toLong()
+            var rewardStarch = ((90L + pStage * 16L) * bossMult).toLong()
+            var rewardEssence = (18L * bossMult * stageTierMult).toLong()
             var rewardTickets = if (isBoss) 2 else 0
             var rewardGenes = (35L * bossMult).toLong()
-            var rewardOrangeGear = 0
+            var bonusForgeStones = 0L
 
             // Planet Specialty Drop Multipliers!
             when (planet.specialty) {
                 PlanetDropSpecialty.FORGE_MATS -> {
                     rewardCeramite = (rewardCeramite * 1.8).toLong()
-                    if (isBoss || Random.nextFloat() < 0.35f) rewardOrangeGear = 1
+                    bonusForgeStones = (180L * stageTierMult).toLong()
                 }
                 PlanetDropSpecialty.STARCH_HP -> {
                     rewardScrap = (rewardScrap * 1.4).toLong()
+                    rewardStarch = (rewardStarch * 2.2).toLong()
                 }
                 PlanetDropSpecialty.ESSENCE_TICKET -> {
                     rewardEssence = (rewardEssence * 2.0).toLong()
@@ -1000,10 +1492,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
             val dropHero = HeroesData.allHeroes.filter { it.rarity != HeroRarity.RED }.random()
             val dropShards = if (isBoss) 15 else 8
-            val dropStones = ((110L + pStage * 24L) * bossMult).toLong()
+            val dropStones = ((110L + pStage * 24L) * bossMult * stageTierMult).toLong() + bonusForgeStones
             val dropGearRarity = when {
+                isBoss && pStage >= 100 -> EquipRarity.RED
+                isBoss && pStage >= 50 -> EquipRarity.ORANGE
                 isBoss && pStage >= 10 -> EquipRarity.ORANGE
                 isBoss -> EquipRarity.PURPLE
+                pStage >= 50 && Random.nextFloat() < 0.35f -> EquipRarity.PURPLE
                 Random.nextFloat() < 0.35f -> EquipRarity.BLUE
                 else -> EquipRarity.GREEN
             }
@@ -1023,17 +1518,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     scrap = cur.scrap + rewardScrap,
                     ceramite = cur.ceramite + rewardCeramite,
                     fuel = cur.fuel + rewardFuel,
+                    starch = cur.starch + rewardStarch,
                     warrantEssence = cur.warrantEssence + rewardEssence,
                     pullTickets = cur.pullTickets + rewardTickets,
                     geneSamples = cur.geneSamples + rewardGenes,
-                    forgedOrangeGear = cur.forgedOrangeGear + rewardOrangeGear,
                     starforgeStones = cur.starforgeStones + dropStones,
                     equipments = cur.equipments + droppedGear,
                     heroes = updatedHeroes
                 )
             }
+            val milestoneHit = PlanetMilestoneTier.entries.find { it.stageRequired == pStage }
+            val msHint = if (milestoneHit != null) " ✦解锁【${milestoneHit.headline}】宝箱可领！" else ""
             val bossTag = if (isBoss) "【首领BOSS讨伐成功】" else ""
-            showToast("$bossTag${planet.name} 第${pStage}关告破！晶+$rewardCrystals / 强化石+$dropStones / 获【${droppedGear.name}】")
+            showToast("$bossTag${planet.name} 第${pStage}关告破！晶+$rewardCrystals / 强化石+$dropStones$msHint")
         } else {
             val targetHeroId = if (st.serverDay >= 8) "lanbo" else if (st.serverDay >= 6) "cassius" else "tielong"
             val targetName = HeroCatalog.heroById[targetHeroId]?.name ?: "星界重锤·铁龙"
@@ -1059,6 +1556,38 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
             showToast("远征受挫（已计入图鉴击杀 ${killedEnemyIds.size} 只），莉莉丝现身奉上破局密匣！")
         }
+        persistAsync()
+    }
+
+    fun claimPlanetMilestone(planetId: String, tier: PlanetMilestoneTier) {
+        val st = _state.value
+        val key = "$planetId:${tier.stageRequired}"
+        if (key in st.claimedPlanetMilestones) return
+        val cleared = ((st.planetStages[planetId] ?: 1) - 1).coerceAtLeast(0)
+        if (cleared < tier.stageRequired) {
+            showToast("需通关该星球第 ${tier.stageRequired} 关才可领取")
+            return
+        }
+        _state.update { cur ->
+            val updatedChests = cur.chests.toMutableMap()
+            updatedChests[tier.chestReward] = (updatedChests[tier.chestReward] ?: 0) + tier.chestCount
+            tier.extraChest?.let { extra ->
+                updatedChests[extra] = (updatedChests[extra] ?: 0) + 1
+            }
+            val updatedUni = cur.universalShards.toMutableMap()
+            if (tier.universalRarity != null && tier.universalCount > 0) {
+                updatedUni[tier.universalRarity] = (updatedUni[tier.universalRarity] ?: 0) + tier.universalCount
+            }
+            cur.copy(
+                claimedPlanetMilestones = cur.claimedPlanetMilestones + key,
+                chests = updatedChests,
+                universalShards = updatedUni,
+                voidCrystals = cur.voidCrystals + tier.crystals,
+                starforgeStones = cur.starforgeStones + tier.stones,
+                recruitmentOrders = cur.recruitmentOrders + tier.recruitOrders
+            )
+        }
+        showToast("✦ 领取【${tier.headline}】！宝箱已存入顶部【货仓】等待开启！")
         persistAsync()
     }
 
@@ -1113,6 +1642,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Star Sector SLG ---
 
+    fun selectStarSector(sectorId: Int) {
+        val st = _state.value
+        if (sectorId > st.unlockedSectorMax) {
+            val prevMeta = SectorMapData.sectors.find { it.id == sectorId - 1 }
+            showToast("第${sectorId}星区尚未解锁！请先完全占领【${prevMeta?.name ?: "前置星区"}】全部据点！")
+            return
+        }
+        _state.update { it.copy(selectedSector = sectorId.coerceIn(1, 3)) }
+        persistAsync()
+    }
+
     fun claimAllianceAid() {
         val st = _state.value
         if (st.allianceAidClaimed) {
@@ -1122,13 +1662,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { cur ->
             cur.copy(
                 allianceAidClaimed = true,
-                scrap = cur.scrap + 450,
-                ceramite = cur.ceramite + 140,
+                scrap = cur.scrap + 650,
+                ceramite = cur.ceramite + 180,
                 fuel = cur.fuel + 120,
+                starch = cur.starch + 400,
+                manpower = cur.manpower + 25,
                 fleetDurability = (cur.fleetDurability + 300).coerceAtMost(2000)
             )
         }
-        showToast("商盟互助生效！废铁+450 / 陶钢+140 / 燃料+120 / 耐久+300")
+        showToast("商盟互助生效！兵力+25 / 废铁+650 / 淀粉+400 / 耐久+300")
         persistAsync()
     }
 
@@ -1139,15 +1681,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val crystals = Random.nextLong(90, 220)
-        val scrap = Random.nextLong(180, 420)
+        val scrap = Random.nextLong(220, 480)
+        val stones = Random.nextLong(120, 260)
         _state.update { cur ->
             cur.copy(
                 allianceLootCount = cur.allianceLootCount - 1,
                 voidCrystals = cur.voidCrystals + crystals,
-                scrap = cur.scrap + scrap
+                scrap = cur.scrap + scrap,
+                starforgeStones = cur.starforgeStones + stones
             )
         }
-        showToast("开启商盟共享箱：虚空晶 +$crystals，废铁 +$scrap！")
+        showToast("开启商盟共享箱：虚空晶 +$crystals，强化石 +$stones，废铁 +$scrap！")
         persistAsync()
     }
 
@@ -1155,7 +1699,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val st = _state.value
         val node = st.sectorNodes.find { it.id == nodeId } ?: return
         if (node.captured) {
-            showToast("【${node.name}】已被苍穹东境商盟占领！")
+            showToast("【${node.name}】已由我盟实控！")
             return
         }
         val isAdjacentCaptured = node.connectedIds.any { connId ->
@@ -1165,48 +1709,235 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             showToast("星路未接通！需先占领相邻据点才能跃迁进攻")
             return
         }
-        val fuelCost = if (isBlitz) 15L else 30L
+        val mpCost = 15
+        if (st.manpower < mpCost) {
+            _showManpowerRecruit.value = true
+            showToast("兵力不足！星域出征需 $mpCost 兵力（当前 ${st.manpower}），已打开【星区征兵署】！")
+            return
+        }
+        val fuelCost = if (isBlitz) 10L else 20L
         if (st.fuel < fuelCost) {
             showToast("普罗米燃料不足（需 $fuelCost 燃料）")
             return
         }
-        val durCost = if (isBlitz) 90 else 180
+        val durCost = if (isBlitz) 80 else 150
         if (st.fleetDurability < 200) {
             showToast("舰队耐久过低（<200），请先整备维修！")
             return
         }
 
-        val squadPower = computeSquadPower(st).coerceAtLeast(1200)
+        val squadPower = computeSquadPower(st).coerceAtLeast(1500)
         val debuffMult = if (st.isFleetDebuffed) 0.75 else 1.0
         val primeMult = if (st.primeTimeSiegeActive) 1.25 else 1.0
-        val blitzMult = if (isBlitz && node.currentGarrison <= 200) 2.8 else 1.0
-        val damage = ((115 + squadPower / 110.0) * debuffMult * primeMult * blitzMult).roundToInt()
+        val blitzMult = if (isBlitz && node.currentGarrison <= 200) 3.0 else 1.0
+        val damage = ((130 + squadPower / 95.0) * debuffMult * primeMult * blitzMult).roundToInt()
 
         val remaining = (node.currentGarrison - damage).coerceAtLeast(0)
         val nowCaptured = remaining == 0
+        val now = System.currentTimeMillis()
+        var newlyUnlockedSector: Int? = null
 
         _state.update { cur ->
             val updatedNodes = cur.sectorNodes.map { n ->
-                if (n.id == nodeId) n.copy(currentGarrison = remaining, captured = nowCaptured) else n
+                if (n.id == nodeId) {
+                    if (nowCaptured) {
+                        n.copy(
+                            owner = SlgFaction.PLAYER_ALLIANCE,
+                            currentGarrison = (n.maxGarrison * 0.72f).roundToInt().coerceAtLeast(300),
+                            lastAttackedMs = now
+                        )
+                    } else {
+                        n.copy(currentGarrison = remaining, lastAttackedMs = now)
+                    }
+                } else n
             }
-            val bonusCrystals = if (nowCaptured) (node.score * 3L) else 25L
+
+            var nextUnlocked = cur.unlockedSectorMax
+            if (nowCaptured && node.sectorId == nextUnlocked && nextUnlocked < 3) {
+                val allOwned = updatedNodes.filter { it.sectorId == node.sectorId }.all { it.captured }
+                if (allOwned) {
+                    nextUnlocked = (nextUnlocked + 1).coerceAtMost(3)
+                    newlyUnlockedSector = nextUnlocked
+                }
+            }
+
+            val logMsg = if (nowCaptured) {
+                "【我盟捷报】苍穹东境商盟攻克【${node.name}】（原属${node.owner.shortName}），积分+${node.score}！"
+            } else {
+                "【前线战报】我盟舰队重创【${node.name}】守军 -$damage（剩余 $remaining）"
+            }
+            val newLogs = (listOf(SectorBattleLog("atk_$now", logMsg, false, now)) + cur.sectorLogs).take(12)
+
+            val bonusCrystals = if (nowCaptured) (node.score * 3L) else 30L
             val bonusLoot = if (nowCaptured) 1 else 0
             cur.copy(
+                manpower = (cur.manpower - mpCost).coerceAtLeast(0),
                 fuel = cur.fuel - fuelCost,
                 fleetDurability = (cur.fleetDurability - durCost).coerceAtLeast(0),
                 sectorNodes = updatedNodes,
+                unlockedSectorMax = nextUnlocked,
+                sectorLogs = newLogs,
                 voidCrystals = cur.voidCrystals + bonusCrystals,
                 allianceLootCount = cur.allianceLootCount + bonusLoot
             )
         }
-        if (nowCaptured) {
-            showToast("⚡ 占领【${node.name}】！商盟积分 +${node.score}，获虚空晶 +${node.score * 3}！")
+        if (newlyUnlockedSector != null) {
+            showToast("★ 全境解放！第 $newlyUnlockedSector 星区【高阶星域战场】已正式解锁！")
+        } else if (nowCaptured) {
+            showToast("⚡ 攻克【${node.name}】！积分 +${node.score}，获虚空晶 +${node.score * 3}！")
         } else if (remaining <= 200) {
-            showToast("重创守军 -$damage（剩余 $remaining），已触发【全员闪击夺城】窗口！")
+            showToast("重创守军 -$damage（剩余 $remaining），触发【全盟闪击 3x伤害】窗口！")
         } else {
             showToast("舰队齐射造成 -$damage 守军损毁")
         }
         persistAsync()
+    }
+
+    fun reinforceFriendlyNode(nodeId: String) {
+        val st = _state.value
+        val node = st.sectorNodes.find { it.id == nodeId } ?: return
+        if (!node.captured) {
+            showToast("仅可对我盟已占领的据点增援驻防")
+            return
+        }
+        if (node.currentGarrison >= node.maxGarrison) {
+            showToast("【${node.name}】防线守军已满编！")
+            return
+        }
+        if (st.manpower < 15) {
+            _showManpowerRecruit.value = true
+            showToast("兵力不足！增援驻防需 15 兵力，已打开【星区征兵署】！")
+            return
+        }
+        val now = System.currentTimeMillis()
+        _state.update { cur ->
+            val updatedNodes = cur.sectorNodes.map { n ->
+                if (n.id == nodeId) n.copy(currentGarrison = (n.currentGarrison + 400).coerceAtMost(n.maxGarrison)) else n
+            }
+            val log = SectorBattleLog("reinf_$now", "【后方增援】我盟向【${node.name}】空投援军，守军耐久 +400", false, now)
+            cur.copy(
+                manpower = (cur.manpower - 15).coerceAtLeast(0),
+                sectorNodes = updatedNodes,
+                sectorLogs = (listOf(log) + cur.sectorLogs).take(12)
+            )
+        }
+        showToast("增援成功！【${node.name}】守军耐久 +400")
+        persistAsync()
+    }
+
+    fun crystalRepairFriendlyNode(nodeId: String) {
+        val st = _state.value
+        val node = st.sectorNodes.find { it.id == nodeId } ?: return
+        if (!node.captured) return
+        if (node.currentGarrison >= node.maxGarrison) {
+            showToast("【${node.name}】防线耐久已满")
+            return
+        }
+        if (st.voidCrystals < 80L) {
+            showToast("虚空晶不足（紧急抢修需 80 虚空晶）")
+            return
+        }
+        val now = System.currentTimeMillis()
+        _state.update { cur ->
+            val updatedNodes = cur.sectorNodes.map { n ->
+                if (n.id == nodeId) n.copy(currentGarrison = n.maxGarrison) else n
+            }
+            val log = SectorBattleLog("rep_$now", "【虚空晶急修】机魂瞬间修复【${node.name}】至满额防线！", false, now)
+            cur.copy(
+                voidCrystals = cur.voidCrystals - 80L,
+                sectorNodes = updatedNodes,
+                sectorLogs = (listOf(log) + cur.sectorLogs).take(12)
+            )
+        }
+        showToast("急修完成！【${node.name}】防线耐久已回满！")
+        persistAsync()
+    }
+
+    fun simulateSectorWarRound(rounds: Int = 1, silent: Boolean = false) {
+        val now = System.currentTimeMillis()
+        var playerHitSummary: String? = null
+        var lastBattleSummary: String? = null
+
+        _state.update { cur ->
+            val nodes = cur.sectorNodes.toMutableList()
+            val newLogs = mutableListOf<SectorBattleLog>()
+
+            repeat(rounds) { rIdx ->
+                val activeNodes = nodes.filter { it.sectorId <= cur.unlockedSectorMax }
+                val nodeById = activeNodes.associateBy { it.id }
+
+                // Collect valid adjacent frontline skirmishes initiated by AI factions
+                val skirmishes = mutableListOf<Pair<Int, Int>>()
+                activeNodes.forEach { attacker ->
+                    if (attacker.owner.isPlayer) return@forEach
+                    attacker.connectedIds.forEach { targetId ->
+                        val target = nodeById[targetId] ?: return@forEach
+                        if (target.owner != attacker.owner) {
+                            // Protect the player's last remaining foothold in a sector from complete wipeout
+                            val playerCountInSector = activeNodes.count { it.sectorId == target.sectorId && it.captured }
+                            if (target.captured && playerCountInSector <= 1) return@forEach
+                            val atkIdx = nodes.indexOfFirst { it.id == attacker.id }
+                            val tgtIdx = nodes.indexOfFirst { it.id == target.id }
+                            if (atkIdx >= 0 && tgtIdx >= 0) skirmishes.add(atkIdx to tgtIdx)
+                        }
+                    }
+                }
+
+                if (skirmishes.isNotEmpty()) {
+                    val chosenCount = minOf(2, skirmishes.size)
+                    skirmishes.shuffled().take(chosenCount).forEachIndexed { sIdx, (atkIdx, tgtIdx) ->
+                        val attacker = nodes[atkIdx]
+                        val target = nodes[tgtIdx]
+                        if (attacker.owner == target.owner) return@forEachIndexed
+                        val dmg = Random.nextInt(150, 340) + attacker.level * 12
+                        val rem = (target.currentGarrison - dmg).coerceAtLeast(0)
+                        val flipped = rem == 0
+                        val ts = now + rIdx * 10L + sIdx
+                        val isAlert = target.captured
+
+                        if (flipped) {
+                            nodes[tgtIdx] = target.copy(
+                                owner = attacker.owner,
+                                currentGarrison = (target.maxGarrison * 0.58f).roundToInt().coerceAtLeast(260),
+                                lastAttackedMs = ts
+                            )
+                            val msg = if (isAlert) {
+                                "⚠ 急报！【${attacker.owner.displayName}】攻陷了我盟【${target.name}】！"
+                            } else {
+                                "【易主】${attacker.owner.shortName} 攻占了 ${target.owner.shortName} 的【${target.name}】！"
+                            }
+                            newLogs.add(SectorBattleLog("war_${ts}", msg, isAlert, ts))
+                            if (isAlert) playerHitSummary = msg
+                            lastBattleSummary = msg
+                        } else {
+                            nodes[tgtIdx] = target.copy(
+                                currentGarrison = rem,
+                                lastAttackedMs = ts
+                            )
+                            val msg = if (isAlert) {
+                                "⚠ 警报！【${attacker.owner.displayName}】正在强攻我盟【${target.name}】（防线余 $rem）！"
+                            } else {
+                                "【混战】${attacker.owner.shortName} 突袭 ${target.owner.shortName}【${target.name}】(-$dmg，余$rem)"
+                            }
+                            newLogs.add(SectorBattleLog("war_${ts}", msg, isAlert, ts))
+                            if (isAlert) playerHitSummary = msg
+                            lastBattleSummary = msg
+                        }
+                    }
+                }
+            }
+
+            cur.copy(
+                sectorNodes = nodes,
+                sectorLogs = (newLogs.reversed() + cur.sectorLogs).take(12),
+                nowMs = now
+            )
+        }
+
+        if (!silent) {
+            showToast(playerHitSummary ?: lastBattleSummary ?: "星域各方舰队已完成一轮边境推演！")
+            persistAsync()
+        }
     }
 
     fun repairFleetDurability() {
@@ -1319,7 +2050,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             TemptationRewardKind.HERO_SHARDS_PACK -> listOf(
                 EquipmentData.generateEquipment(rarity = EquipRarity.ORANGE)
             )
+            TemptationRewardKind.MANPOWER_PACK_6,
+            TemptationRewardKind.MANPOWER_PACK_30,
+            TemptationRewardKind.AUTO_FORGE_MONTHLY_68 -> emptyList()
         }
+
+        val mpAdd = when (popup.rewardKind) {
+            TemptationRewardKind.MANPOWER_PACK_6 -> 300
+            TemptationRewardKind.MANPOWER_PACK_30 -> 1500
+            else -> 0
+        }
+        val permMpAdd = if (popup.rewardKind == TemptationRewardKind.MANPOWER_PACK_30) 50 else 0
+        val ordersAdd = when (popup.rewardKind) {
+            TemptationRewardKind.MANPOWER_PACK_6 -> 3
+            TemptationRewardKind.MANPOWER_PACK_30 -> 8
+            else -> 0
+        }
+        val unlockAutoForge = popup.rewardKind == TemptationRewardKind.AUTO_FORGE_MONTHLY_68
 
         _state.update { cur ->
             val updated = cur.heroes.toMutableMap()
@@ -1336,13 +2083,26 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 equipments = cur.equipments + newEquipments,
                 starforgeStones = cur.starforgeStones + popup.stonesReward,
                 voidCrystals = cur.voidCrystals + popup.crystalsReward,
+                manpower = cur.manpower + mpAdd,
+                permanentManpowerBonus = cur.permanentManpowerBonus + permMpAdd,
+                recruitmentOrders = cur.recruitmentOrders + ordersAdd,
+                autoForgeMonthCardOwned = cur.autoForgeMonthCardOwned || unlockAutoForge,
+                autoForgeEnabled = if (unlockAutoForge) true else cur.autoForgeEnabled,
                 totalSimulatedSpendRmb = cur.totalSimulatedSpendRmb + popup.priceRmb,
                 activePopup = null,
                 purchasedOfferIds = cur.purchasedOfferIds + popup.id
             )
         }
-        val extraMsg = if (popup.shardsReward > 0) "${heroName}碎片×${popup.shardsReward} + " else ""
-        showToast("♡ 契约达成(¥${popup.priceRmb}模拟)！获得 ${extraMsg}${newEquipments.size}件绝世装备 & 强化石+${popup.stonesReward}！")
+        val toastDetail = when (popup.rewardKind) {
+            TemptationRewardKind.MANPOWER_PACK_6 -> "兵力 +300 & 征兵令 ×3 & 虚空晶 +${popup.crystalsReward}！"
+            TemptationRewardKind.MANPOWER_PACK_30 -> "兵力 +1500 & 永久兵力上限 +50 & 征兵令 ×8！"
+            TemptationRewardKind.AUTO_FORGE_MONTHLY_68 -> "已永久解锁【机魂自动连续锻造 + 自动分解】月卡特权！"
+            else -> {
+                val extraMsg = if (popup.shardsReward > 0) "${heroName}碎片×${popup.shardsReward} + " else ""
+                "${extraMsg}${newEquipments.size}件绝世装备 & 强化石+${popup.stonesReward}！"
+            }
+        }
+        showToast("♡ 契约达成(¥${popup.priceRmb}模拟)！获得 $toastDetail")
         persistAsync()
     }
 
@@ -1464,19 +2224,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 scrap = cur.scrap + 25000,
                 ceramite = cur.ceramite + 8000,
                 fuel = cur.fuel + 5000,
+                starch = cur.starch + 8000,
                 voidCrystals = cur.voidCrystals + 12000,
                 warrantEssence = cur.warrantEssence + 2000,
-                forgedOrangeGear = cur.forgedOrangeGear + 6,
+                starforgeStones = cur.starforgeStones + 5000,
                 heroes = boostedHeroes
             )
         }
-        showToast("[GM] 已空投海量资源、2000精粹、橙装与全英雄 +120 碎片！")
+        showToast("[GM] 已空投海量废铁/陶钢/淀粉/虚空晶/强化石与全英雄 +120 碎片！")
         persistAsync()
     }
 
     fun gmGrantPullTickets100() {
-        _state.update { cur -> cur.copy(pullTickets = cur.pullTickets + 100) }
-        showToast("[GM] 已赠予 100 张星穹抽卡券！前往【商敕补给】畅享十连！")
+        _state.update { cur -> cur.copy(pullTickets = cur.pullTickets + 100, equipPullTickets = cur.equipPullTickets + 50) }
+        showToast("[GM] 已赠予 100 英雄抽卡券 + 50 装备抽卡券！")
         persistAsync()
     }
 
@@ -1490,7 +2251,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     star = maxOf(existing?.star ?: t.rarity.initialStar, t.rarity.initialStar.coerceAtLeast(3)),
                     shards = (existing?.shards ?: 0) + 60,
                     weaponLevel = existing?.weaponLevel ?: 1,
-                    equippedOrangeGear = existing?.equippedOrangeGear ?: 1,
                     customPortraitUri = existing?.customPortraitUri
                 )
             }
@@ -1498,6 +2258,68 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         showToast("[GM] 全图鉴 30 名英雄已一键解锁！可自由测试编队与金红大招横幅！")
         persistAsync()
+    }
+
+    fun gmFillManpowerAndOrders20() {
+        _state.update { cur ->
+            cur.copy(
+                manpower = maxOf(cur.manpower, cur.maxManpower),
+                recruitmentOrders = cur.recruitmentOrders + 20,
+                starch = cur.starch + 10000L
+            )
+        }
+        showToast("[GM] 兵力已瞬间回满 + 发放【帝国征兵令】×20 + 合成淀粉 +10,000！")
+        persistAsync()
+    }
+
+    fun gmJumpPlanetStage(targetStage: Int) {
+        val st = _state.value
+        val pid = st.selectedPlanetId
+        val pName = PlanetsData.byId[pid]?.name ?: "当前星球"
+        _state.update { cur ->
+            val updated = cur.planetStages.toMutableMap()
+            updated[pid] = targetStage
+            cur.copy(planetStages = updated)
+        }
+        showToast("[GM] 【$pName】已直跳第 $targetStage 关（再通 1 关立领 ${targetStage + 1} 关大奖里程碑）！")
+        persistAsync()
+    }
+
+    fun gmGrantAllChests3() {
+        _state.update { cur ->
+            val updated = cur.chests.toMutableMap()
+            ChestType.entries.forEach { ct ->
+                updated[ct] = (updated[ct] ?: 0) + 3
+            }
+            cur.copy(chests = updated)
+        }
+        showToast("[GM] 已向顶部【舰舱货仓】塞入全 7 种宝箱各 ×3（含炫彩武器自选箱）！")
+        persistAsync()
+    }
+
+    fun gmLiberateCurrentSector() {
+        val st = _state.value
+        val sec = st.selectedSector
+        val now = System.currentTimeMillis()
+        val nextUnlock = (sec + 1).coerceAtMost(3)
+        _state.update { cur ->
+            val updatedNodes = cur.sectorNodes.map { n ->
+                if (n.sectorId == sec) n.copy(owner = SlgFaction.PLAYER_ALLIANCE, currentGarrison = n.maxGarrison, lastAttackedMs = now)
+                else n
+            }
+            val log = SectorBattleLog("gm_lib_$now", "★ [GM敕令] 第 $sec 星区已全境解放！第 $nextUnlock 星区跃迁通道开放！", false, now)
+            cur.copy(
+                sectorNodes = updatedNodes,
+                unlockedSectorMax = maxOf(cur.unlockedSectorMax, nextUnlock),
+                sectorLogs = (listOf(log) + cur.sectorLogs).take(12)
+            )
+        }
+        showToast("[GM] 第 $sec 星区全部据点已解放！第 $nextUnlock 星区已解锁！")
+        persistAsync()
+    }
+
+    fun gmTrigger5WarRounds() {
+        simulateSectorWarRound(rounds = 5, silent = false)
     }
 
     fun gmAddAllEnemyKills(delta: Int) {

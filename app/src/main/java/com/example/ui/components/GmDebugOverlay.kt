@@ -90,6 +90,12 @@ fun GmDebugDialog(
     onAddAllEnemyKills: (Int) -> Unit,
     onGrantUniversalShards200: () -> Unit,
     onSummonLilithPopup: () -> Unit,
+    onOpenArtStudio: () -> Unit,
+    onFillManpowerAndOrders20: () -> Unit,
+    onJumpPlanetStage: (Int) -> Unit,
+    onGrantAllChests3: () -> Unit,
+    onLiberateCurrentSector: () -> Unit,
+    onTrigger5WarRounds: () -> Unit,
     onGrantFullPrismatic8Set: () -> Unit,
     onGrantRandom30Equipments: () -> Unit,
     onImportPortraitMappingJson: (String) -> Unit,
@@ -125,13 +131,13 @@ fun GmDebugDialog(
                 ) {
                     Column {
                         Text(
-                            text = "GM 策划调试终端 // COGITATOR v3",
+                            text = "GM 策划调试终端 // COGITATOR v4",
                             style = MaterialTheme.typography.titleSmall,
                             color = CrtGreen,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Day ${state.serverDay} · 装备:${state.equipments.size} · 强化石:${state.starforgeStones}",
+                            text = "兵力:${state.manpower}/${state.maxManpower} · 宝箱:${state.totalUnopenedChests} · 星区:${state.unlockedSectorMax}/3",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -153,7 +159,7 @@ fun GmDebugDialog(
                 CrtTerminalBox {
                     val ownedCnt = state.heroes.values.count { it.owned }
                     Text(
-                        text = "> [STATUS] 英雄 $ownedCnt/30 | 装备 ${state.equipments.size}件 | 抽券 ${state.pullTickets} | 50保底 ${state.gachaPityCount}/50",
+                        text = "> [STATUS] 英雄 $ownedCnt/30 | 装备 ${state.equipments.size}件 | 抽券 ${state.pullTickets} | 资产库 ${state.customArtPaths.size}图",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrtGreen
                     )
@@ -161,9 +167,88 @@ fun GmDebugDialog(
 
                 Spacer(Modifier.height(10.dp))
 
-                // NEW Section 0: Lilith Temptation & 8-Slot Prismatic Gear
+                // NEW Section V4: Art Studio, Manpower, Milestones, Chests, 3-Sector SLG
                 Text(
-                    text = "★ 第三轮新增：炫彩 8 槽套装 / 莉莉丝弹窗 / 批量立绘",
+                    text = "★ 第四轮核心验证：立绘工坊 / 兵力 / 里程碑 / 开箱 / 多星区混战",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CrtGreen,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                GothicActionButton(
+                    text = "✦ 打开【高清立绘工坊】(批量上传 / 莉莉丝 / 30英雄 / Prompt)",
+                    onClick = {
+                        onDismiss()
+                        onOpenArtStudio()
+                    },
+                    isCrt = true,
+                    testTag = "gm_open_art_studio",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GothicActionButton(
+                        text = "兵力全满 + 征兵令×20",
+                        onClick = onFillManpowerAndOrders20,
+                        isCrt = true,
+                        testTag = "gm_fill_manpower_orders",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "货仓塞入全宝箱×3",
+                        onClick = onGrantAllChests3,
+                        isCrimson = true,
+                        testTag = "gm_grant_all_chests_3",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GothicActionButton(
+                        text = "当前星球直跳49关",
+                        onClick = { onJumpPlanetStage(49) },
+                        testTag = "gm_jump_stage_49",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "当前星球直跳99关",
+                        onClick = { onJumpPlanetStage(99) },
+                        testTag = "gm_jump_stage_99",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GothicActionButton(
+                        text = "一键解放当前星区",
+                        onClick = onLiberateCurrentSector,
+                        isCrt = true,
+                        testTag = "gm_liberate_sector",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "触发5轮势力大混战",
+                        onClick = onTrigger5WarRounds,
+                        isCrimson = true,
+                        testTag = "gm_trigger_5_war_rounds",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Section 0: Lilith Temptation & 8-Slot Prismatic Gear
+                Text(
+                    text = "★ 炫彩 8 槽套装 / 莉莉丝弹窗 / 批量立绘",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFFFF79C6)
                 )

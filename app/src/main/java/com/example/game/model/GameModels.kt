@@ -65,11 +65,11 @@ enum class CabinType(
     val baseCeramiteCost: Long
 ) {
     TRACTOR_ARRAY("牵引钩阵列", "提升手动与机仆打捞速率", "废铁/秒 +打捞收益", 120, 0),
-    STARCH_BAY("合成淀粉舱", "维系下层甲板船员士气与人口", "士气上限 +全舱效率", 160, 20),
+    STARCH_BAY("合成淀粉舱", "产出合成淀粉，提升兵力上限与恢复", "淀粉/秒 +兵力上限", 160, 20),
     MACHINE_FORGE("机魂熔炉", "精炼回收废铁为军规陶钢", "陶钢/秒", 240, 35),
     PROMETHIUM_REFINERY("普罗米精炼厂", "提纯星舰高能燃料驱动远征", "燃料/秒", 320, 50),
-    GEAR_FOUNDRY("装备锻造炉", "消耗材料锻造远征军橙装", "可锻造橙装", 450, 90),
-    BRIDGE_SANCTUM("舰桥圣坛", "主城核心等级，解锁舱室上限", "全局上限 & 战力", 600, 120)
+    GEAR_FOUNDRY("装备锻造炉", "消耗废铁与陶钢锻造8槽7品级军械", "8槽装备 & 强化石", 450, 90),
+    BRIDGE_SANCTUM("舰桥圣坛", "主城核心等级，解锁舱室与兵力上限", "全局上限 & 兵力", 600, 120)
 }
 
 // --- Modular Pixel Unit Visual Configuration ---
@@ -161,17 +161,8 @@ data class HeroInstance(
     val star: Int = 1,
     val shards: Int = 0,
     val weaponLevel: Int = 0,
-    val equippedOrangeGear: Int = 0,
     val customPortraitUri: String? = null
 ) {
-    val maxGearSlots: Int
-        get() = when {
-            star >= 8 -> 4
-            star >= 5 -> 3
-            star >= 3 -> 2
-            else -> 1
-        }
-
     val weaponUnlocked: Boolean get() = star >= 6
     val fourthSkillUnlocked: Boolean get() = star >= 3
     val chipSlotsUnlocked: Int
@@ -275,18 +266,97 @@ data class CabinState(
     val assignedHeroId: String? = null
 )
 
+// --- Inventory Chests & Planet 50/100/150/200 Milestones ---
+
+enum class ChestType(
+    val displayName: String,
+    val shortName: String,
+    val desc: String,
+    val accentColor: Color,
+    val targetEquipRarity: EquipRarity?
+) {
+    BLUE_EQUIP("蓝色装备箱", "蓝装箱", "开启必得 1 件【蓝·稀有】8槽装备 + 星铸强化石", Color(0xFF3B82F6), EquipRarity.BLUE),
+    PURPLE_SET("紫色套装箱", "紫装箱", "开启必得 1 件【紫·史诗套装】装备 + 星铸强化石", Color(0xFFA855F7), EquipRarity.PURPLE),
+    ORANGE_SET("橙色传说套装箱", "橙装箱", "开启必得 1 件【橙·传说套装】装备 + 大量强化石", Color(0xFFF97316), EquipRarity.ORANGE),
+    RED_SET("红色超凡套装箱", "红装箱", "开启必得 1 件【红·超凡套装】神装 + 海量强化石", Color(0xFFEF4444), EquipRarity.RED),
+    PRISMATIC_EQUIP("炫彩至臻装备箱", "炫彩箱", "开启必得 1 件【炫彩·苍穹至尊】神装（25x倍率）", Color(0xFFFF66E5), EquipRarity.PRISMATIC),
+    PRISMATIC_WEAPON_SELECT("炫彩至臻武器自选箱", "炫彩武器箱", "开启必得 1 件满词缀【炫彩·至臻神兵武器】", Color(0xFFFFD700), EquipRarity.PRISMATIC),
+    RESOURCE_SELECT("帝国自选资源箱", "资源箱", "开启立得海量废铁、陶钢、合成淀粉与虚空晶", CrtGreen, null)
+}
+
+data class ChestOpenResult(
+    val chestType: ChestType,
+    val countOpened: Int,
+    val equipments: List<EquipmentItem>,
+    val stonesGained: Long,
+    val crystalsGained: Long,
+    val scrapGained: Long,
+    val ceramiteGained: Long,
+    val starchGained: Long
+)
+
+enum class PlanetMilestoneTier(
+    val stageRequired: Int,
+    val headline: String,
+    val rewardSummary: String,
+    val accentColor: Color,
+    val chestReward: ChestType,
+    val chestCount: Int = 1,
+    val extraChest: ChestType? = null,
+    val recruitOrders: Int = 0,
+    val crystals: Long = 0L,
+    val stones: Long = 0L,
+    val universalRarity: HeroRarity? = null,
+    val universalCount: Int = 0
+) {
+    STAGE_10(10, "10关·蓝装启航", "蓝装箱×1 + 征兵令×1 + 100晶", Color(0xFF3B82F6), ChestType.BLUE_EQUIP, 1, null, 1, 100L),
+    STAGE_25(25, "25关·史诗紫套", "紫套箱×1 + 紫万能×15 + 300晶", Color(0xFFA855F7), ChestType.PURPLE_SET, 1, null, 0, 300L, 0L, HeroRarity.PURPLE, 15),
+    STAGE_50(50, "50关·传说橙套", "橙套箱×1 + 金万能×20 + 800晶 + 征兵令×3", Color(0xFFF97316), ChestType.ORANGE_SET, 1, null, 3, 800L, 0L, HeroRarity.GOLD, 20),
+    STAGE_100(100, "100关·超凡红套", "红套箱×1 + 红万能×25 + 2000晶 + 3000强化石", Color(0xFFEF4444), ChestType.RED_SET, 1, null, 0, 2000L, 3000L, HeroRarity.RED, 25),
+    STAGE_150(150, "150关·炫彩至臻", "炫彩箱×1 + 红万能×40 + 5000晶", Color(0xFFFF66E5), ChestType.PRISMATIC_EQUIP, 1, null, 0, 5000L, 0L, HeroRarity.RED, 40),
+    STAGE_200(200, "200关·至臻神兵", "炫彩武器箱×1 + 炫彩箱×1 + 10000晶", BrassBright, ChestType.PRISMATIC_WEAPON_SELECT, 1, ChestType.PRISMATIC_EQUIP, 0, 10000L)
+}
+
+// --- Multi-Sector 5-Faction Dynamic SLG ---
+
+enum class SlgFaction(
+    val displayName: String,
+    val shortName: String,
+    val color: Color,
+    val fillHex: String,
+    val isPlayer: Boolean = false,
+    val isNpc: Boolean = false
+) {
+    PLAYER_ALLIANCE("苍穹东境商盟", "我盟", Color(0xFF38BDF8), "#133B5C", isPlayer = true),
+    RIVAL_GUILD_A("铁血齿轮财团", "铁血", Color(0xFFF97316), "#4A230D"),
+    RIVAL_GUILD_B("暗影私掠舰队", "暗影", Color(0xFFA855F7), "#2F154A"),
+    NPC_ORKS("绿皮掠夺舰队", "绿皮", Color(0xFF22C55E), "#133B1F", isNpc = true),
+    NPC_CHAOS("混沌裂隙远征军", "混沌", Color(0xFFEF4444), "#4D1018", isNpc = true)
+}
+
 data class SectorNode(
     val id: String,
     val name: String,
+    val sectorId: Int,
     val level: Int,
     val score: Int,
     val maxGarrison: Int,
     val currentGarrison: Int,
-    val captured: Boolean,
+    val owner: SlgFaction,
     val isCoreCitadel: Boolean,
     val normX: Float,
     val normY: Float,
-    val connectedIds: List<String>
+    val connectedIds: List<String>,
+    val lastAttackedMs: Long = 0L
+) {
+    val captured: Boolean get() = owner == SlgFaction.PLAYER_ALLIANCE
+}
+
+data class SectorBattleLog(
+    val id: String,
+    val message: String,
+    val isPlayerAlert: Boolean,
+    val timestampMs: Long
 )
 
 data class FlashOfferPopup(
@@ -329,15 +399,34 @@ data class GameState(
     val scrap: Long = 650,
     val ceramite: Long = 140,
     val fuel: Long = 90,
+    val starch: Long = 420,
     val voidCrystals: Long = 1980,
     val warrantEssence: Long = 80,
     val pullTickets: Int = 10,
+    val equipPullTickets: Int = 5,
     val geneSamples: Long = 120,
-    val forgedOrangeGear: Int = 2,
-    val starforgeStones: Long = 1200,
+    val starforgeStones: Long = 1800,
     val equipments: List<EquipmentItem> = emptyList(),
     val equipGachaPity: Int = 0,
     val customTemptressUri: String? = null,
+    val customArtPaths: Map<String, String> = emptyMap(),
+    // Manpower & Recruitment Loop
+    val manpower: Int = 120,
+    val permanentManpowerBonus: Int = 0,
+    val manpowerRegenAccSec: Int = 0,
+    val recruitmentOrders: Int = 2,
+    val dailyScrapRecruitCount: Int = 0,
+    val dailyCrystalRecruitCount: Int = 0,
+    // Inventory Chests & Planet Milestones
+    val chests: Map<ChestType, Int> = mapOf(
+        ChestType.BLUE_EQUIP to 1,
+        ChestType.RESOURCE_SELECT to 1
+    ),
+    val claimedPlanetMilestones: Set<String> = emptySet(),
+    // Forge Auto-Mode (¥68 Monthly Card)
+    val autoForgeMonthCardOwned: Boolean = false,
+    val autoForgeEnabled: Boolean = false,
+    val autoSmeltBelowRarity: EquipRarity = EquipRarity.BLUE,
     val morale: Int = 88,
     val universalShards: Map<HeroRarity, Int> = mapOf(
         HeroRarity.BLUE to 5,
@@ -347,7 +436,7 @@ data class GameState(
     ),
     val heroes: Map<String, HeroInstance> = emptyMap(),
     val cabins: Map<CabinType, CabinState> = emptyMap(),
-    val squadSlots: List<String?> = listOf("gore", "buck", "vera", "omega", "lane"),
+    val squadSlots: List<String?> = listOf("gore", "buck", "vera", "omega", "cole"),
     val campaignStage: Int = 1,
     val selectedPlanetId: String = "p_ork_junk",
     val planetStages: Map<String, Int> = emptyMap(),
@@ -355,6 +444,9 @@ data class GameState(
     val claimedBestiaryRewards: Set<String> = emptySet(),
     val fleetDurability: Int = 2000,
     val sectorNodes: List<SectorNode> = emptyList(),
+    val unlockedSectorMax: Int = 1,
+    val selectedSector: Int = 1,
+    val sectorLogs: List<SectorBattleLog> = emptyList(),
     val allianceAidClaimed: Boolean = false,
     val allianceLootCount: Int = 3,
     val primeTimeSiegeActive: Boolean = true,
@@ -374,6 +466,27 @@ data class GameState(
 ) {
     val currentPlanetStage: Int
         get() = planetStages[selectedPlanetId] ?: 1
+
+    val maxManpower: Int
+        get() {
+            val sanctumLvl = cabins[CabinType.BRIDGE_SANCTUM]?.level ?: 1
+            val starchLvl = cabins[CabinType.STARCH_BAY]?.level ?: 1
+            return 120 + (sanctumLvl - 1) * 12 + (starchLvl - 1) * 10 + permanentManpowerBonus
+        }
+
+    val manpowerRegenIntervalSec: Int
+        get() {
+            val sanctumLvl = cabins[CabinType.BRIDGE_SANCTUM]?.level ?: 1
+            val starchLvl = cabins[CabinType.STARCH_BAY]?.level ?: 1
+            val reduction = ((sanctumLvl - 1) + (starchLvl - 1)) / 2
+            return (20 - reduction).coerceAtLeast(8)
+        }
+
+    val nextManpowerInSec: Int
+        get() = (manpowerRegenIntervalSec - manpowerRegenAccSec).coerceAtLeast(1)
+
+    val totalUnopenedChests: Int
+        get() = chests.values.sum()
 
     val isAutoServitorActive: Boolean
         get() = autoServitorOwned || autoServitorRentUntilMs > nowMs
