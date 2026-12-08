@@ -1,0 +1,799 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PrecisionManufacturing
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.game.data.HeroCatalog
+import com.example.game.model.CabinType
+import com.example.game.model.GameState
+import com.example.game.pixel.PixelSpriteEngine
+import com.example.game.pixel.PixelSpriteEngine.drawPixelSprite
+import com.example.game.viewmodel.ProductionRates
+import com.example.ui.components.CrtTerminalBox
+import com.example.ui.components.GothicActionButton
+import com.example.ui.components.GothicCard
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.WaxSealBadge
+import com.example.ui.theme.BrassBright
+import com.example.ui.theme.BrassDim
+import com.example.ui.theme.BrassGold
+import com.example.ui.theme.CrimsonBright
+import com.example.ui.theme.CrtGreen
+import com.example.ui.theme.FlameOrange
+import com.example.ui.theme.FrostCyan
+import com.example.ui.theme.IronPanel
+import com.example.ui.theme.ObsidianHull
+import com.example.ui.theme.Parchment
+import com.example.ui.theme.SteelPlate
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WaxCrimson
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.random.Random
+
+private data class FloatingDebris(
+    val id: Long,
+    var x: Float,
+    var y: Float,
+    val vx: Float,
+    val vy: Float,
+    val kind: Int, // 0=废铁, 1=陶钢, 2=燃料, 3=遗物箱
+    var hooked: Boolean = false
+)
+
+private data class TractorBeam(
+    val targetDebrisId: Long,
+    var progress: Float = 0f,
+    val isAuto: Boolean
+)
+
+private data class PixelFloatText(
+    val text: String,
+    var x: Float,
+    var y: Float,
+    var life: Float = 1.0f,
+    val colorInt: Int
+)
+
+private data class StarDot(val x: Float, val y: Float, val speed: Float, val size: Float)
+
+@Composable
+fun BridgeSalvageScreen(
+    state: GameState,
+    rates: ProductionRates,
+    cabinBonusProvider: (CabinType) -> Int,
+    cabinCostProvider: (CabinType, Int) -> Pair<Long, Long>,
+    onSalvageCollected: (Int, Boolean) -> String,
+    onUpgradeCabin: (CabinType) -> Unit,
+    onForgeOrangeGear: () -> Unit,
+    onAssignHero: (CabinType, String?) -> Unit,
+    onQuickNavigateSupply: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var assigningCabin by remember { mutableStateOf<CabinType?>(null) }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Upper Half (~42%): Interactive Pixel-Art Void Salvage Canvas
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(0.43f)
+        ) {
+            BridgeSalvageCanvas(
+                goldenAquilaSkin = state.goldenAquilaSkinOwned,
+                autoServitorActive = state.isAutoServitorActive,
+                autoServitorOwned = state.autoServitorOwned,
+                rentRemainingSec = state.servitorRentRemainingSec,
+                tractorLevel = state.cabins[CabinType.TRACTOR_ARRAY]?.level ?: 1,
+                onSalvageCollected = onSalvageCollected,
+                onQuickUnlockAuto = onQuickNavigateSupply
+            )
+        }
+
+        // Lower Half (~57%): CRT Production Telemetry + 6 Progressive Cabins & Hero Garrison
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(0.57f)
+                .background(ObsidianHull),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                CrtTerminalBox {
+                    Text(
+                        text = String.format(
+                            "产量监控 // 废铁 +%.1f/s | 陶钢 +%.1f/s | 燃料 +%.1f/s | 士气 %d%%",
+                            rates.scrapPerSec, rates.ceramitePerSec, rates.fuelPerSec, state.morale
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrtGreen
+                    )
+                    Text(
+                        text = "库存锻造橙装: ${state.forgedOrangeGear} 件 | 全局加成: x${String.format("%.2f", rates.globalMultiplier)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrassBright
+                    )
+                }
+            }
+
+            item {
+                SectionHeader(
+                    title = "舰体六大递进舱室 & 英雄委任",
+                    subtitle = "委任英雄激活【2技能：生产效率加成】，升级舰桥圣坛解锁等级上限"
+                )
+            }
+
+            items(CabinType.entries, key = { it.name }) { cabinType ->
+                val cabinState = state.cabins[cabinType]
+                val level = cabinState?.level ?: 1
+                val assignedHeroId = cabinState?.assignedHeroId
+                val assignedTemplate = assignedHeroId?.let { HeroCatalog.heroById[it] }
+                val bonusPct = cabinBonusProvider(cabinType)
+                val (scrapCost, ceramiteCost) = cabinCostProvider(cabinType, level)
+
+                CabinCard(
+                    type = cabinType,
+                    level = level,
+                    assignedHeroName = assignedTemplate?.name,
+                    isPreferredMatch = assignedTemplate?.preferredCabin == cabinType,
+                    bonusPct = bonusPct,
+                    scrapCost = scrapCost,
+                    ceramiteCost = ceramiteCost,
+                    canAfford = state.scrap >= scrapCost && state.ceramite >= ceramiteCost,
+                    onUpgrade = { onUpgradeCabin(cabinType) },
+                    onAssignClick = { assigningCabin = cabinType },
+                    onForgeOrangeGear = if (cabinType == CabinType.GEAR_FOUNDRY) onForgeOrangeGear else null
+                )
+            }
+
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+
+    assigningCabin?.let { targetCabin ->
+        HeroGarrisonDialog(
+            cabinType = targetCabin,
+            state = state,
+            onAssign = { heroId ->
+                onAssignHero(targetCabin, heroId)
+                assigningCabin = null
+            },
+            onDismiss = { assigningCabin = null }
+        )
+    }
+}
+
+@Composable
+private fun BridgeSalvageCanvas(
+    goldenAquilaSkin: Boolean,
+    autoServitorActive: Boolean,
+    autoServitorOwned: Boolean,
+    rentRemainingSec: Long,
+    tractorLevel: Int,
+    onSalvageCollected: (Int, Boolean) -> String,
+    onQuickUnlockAuto: () -> Unit
+) {
+    val latestAuto by rememberUpdatedState(autoServitorActive)
+    val latestTractorLvl by rememberUpdatedState(tractorLevel)
+    val latestCallback by rememberUpdatedState(onSalvageCollected)
+
+    val debrisList = remember { mutableStateListOf<FloatingDebris>() }
+    val beams = remember { mutableStateListOf<TractorBeam>() }
+    val floatTexts = remember { mutableStateListOf<PixelFloatText>() }
+    val stars = remember {
+        List(42) {
+            StarDot(
+                x = Random.nextFloat(),
+                y = Random.nextFloat(),
+                speed = 0.015f + Random.nextFloat() * 0.04f,
+                size = if (Random.nextFloat() < 0.25f) 3.5f else 2f
+            )
+        }
+    }
+
+    var frameClock by remember { mutableLongStateOf(0L) }
+    var canvasWidth by remember { mutableStateOf(360f) }
+    var canvasHeight by remember { mutableStateOf(260f) }
+
+    val textPaint = remember {
+        android.graphics.Paint().apply {
+            isAntiAlias = false
+            textSize = 28f
+            typeface = android.graphics.Typeface.MONOSPACE
+            isFakeBoldText = true
+            textAlign = android.graphics.Paint.Align.CENTER
+            setShadowLayer(2f, 2f, 2f, android.graphics.Color.BLACK)
+        }
+    }
+
+    // 60 FPS game loop for drifting void debris, tractor hooks & auto-servitor beams
+    LaunchedEffect(Unit) {
+        var lastNs = 0L
+        var spawnAcc = 0f
+        var autoHookAcc = 0f
+        var nextId = 1L
+
+        // Pre-seed debris on launch
+        repeat(5) { idx ->
+            val kindRoll = Random.nextFloat()
+            val kind = when {
+                kindRoll < 0.45f -> 0
+                kindRoll < 0.72f -> 1
+                kindRoll < 0.90f -> 2
+                else -> 3
+            }
+            debrisList.add(
+                FloatingDebris(
+                    id = nextId++,
+                    x = 0.14f + idx * 0.18f,
+                    y = 0.18f + Random.nextFloat() * 0.34f,
+                    vx = (if (Random.nextBoolean()) 1f else -1f) * (0.04f + Random.nextFloat() * 0.05f),
+                    vy = (Random.nextFloat() - 0.5f) * 0.015f,
+                    kind = kind
+                )
+            )
+        }
+
+        while (true) {
+            withFrameNanos { nowNs ->
+                if (lastNs == 0L) lastNs = nowNs
+                val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNs = nowNs
+                frameClock = nowNs
+
+                // Spawn new debris in asteroid lane
+                spawnAcc += dt
+                val spawnInterval = (1.35f - latestTractorLvl * 0.06f).coerceAtLeast(0.55f)
+                if (spawnAcc >= spawnInterval && debrisList.size < 10) {
+                    spawnAcc = 0f
+                    val fromLeft = Random.nextBoolean()
+                    val roll = Random.nextFloat()
+                    val kind = when {
+                        roll < 0.45f -> 0
+                        roll < 0.72f -> 1
+                        roll < 0.90f -> 2
+                        else -> 3
+                    }
+                    debrisList.add(
+                        FloatingDebris(
+                            id = nextId++,
+                            x = if (fromLeft) -0.05f else 1.05f,
+                            y = 0.14f + Random.nextFloat() * 0.42f,
+                            vx = (if (fromLeft) 1f else -1f) * (0.06f + Random.nextFloat() * 0.06f),
+                            vy = (Random.nextFloat() - 0.5f) * 0.02f,
+                            kind = kind
+                        )
+                    )
+                }
+
+                // Move debris
+                val iter = debrisList.iterator()
+                while (iter.hasNext()) {
+                    val d = iter.next()
+                    if (!d.hooked) {
+                        d.x += d.vx * dt
+                        d.y = (d.y + d.vy * dt).coerceIn(0.12f, 0.58f)
+                        if (d.x < -0.14f || d.x > 1.14f) {
+                            iter.remove()
+                        }
+                    }
+                }
+
+                // Auto-Servitor multi-hook firing
+                if (latestAuto) {
+                    autoHookAcc += dt
+                    val maxBeams = (2 + latestTractorLvl / 2).coerceAtMost(4)
+                    if (autoHookAcc >= 0.42f && beams.size < maxBeams) {
+                        val candidate = debrisList.firstOrNull { !it.hooked && it.x in 0.08f..0.92f }
+                        if (candidate != null) {
+                            autoHookAcc = 0f
+                            candidate.hooked = true
+                            beams.add(TractorBeam(candidate.id, 0f, isAuto = true))
+                        }
+                    }
+                }
+
+                // Pull hooked debris toward flagship at (0.5, 0.78)
+                val beamIter = beams.iterator()
+                while (beamIter.hasNext()) {
+                    val b = beamIter.next()
+                    val target = debrisList.find { it.id == b.targetDebrisId }
+                    if (target == null) {
+                        beamIter.remove()
+                        continue
+                    }
+                    b.progress += dt * (2.4f + latestTractorLvl * 0.15f)
+                    val pullT = (dt * 4.5f).coerceAtMost(0.4f)
+                    target.x += (0.5f - target.x) * pullT
+                    target.y += (0.76f - target.y) * pullT
+                    if (b.progress >= 1f || hypot((target.x - 0.5f).toDouble(), (target.y - 0.76f).toDouble()) < 0.06) {
+                        val label = latestCallback(target.kind, b.isAuto)
+                        val col = when (target.kind) {
+                            0 -> android.graphics.Color.parseColor("#EBD08A")
+                            1 -> android.graphics.Color.parseColor("#66E3FF")
+                            2 -> android.graphics.Color.parseColor("#FF7A2F")
+                            else -> android.graphics.Color.parseColor("#38FF7A")
+                        }
+                        floatTexts.add(
+                            PixelFloatText(
+                                text = label,
+                                x = 0.5f + (Random.nextFloat() - 0.5f) * 0.24f,
+                                y = 0.66f,
+                                life = 1.0f,
+                                colorInt = col
+                            )
+                        )
+                        debrisList.remove(target)
+                        beamIter.remove()
+                    }
+                }
+
+                // Update floating pixel texts
+                val textIter = floatTexts.iterator()
+                while (textIter.hasNext()) {
+                    val ft = textIter.next()
+                    ft.y -= dt * 0.18f
+                    ft.life -= dt * 1.15f
+                    if (ft.life <= 0f) textIter.remove()
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF06080D), Color(0xFF101521), Color(0xFF1A1519))
+                )
+            )
+            .border(BorderStroke(1.dp, BrassDim))
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("bridge_salvage_canvas")
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        if (canvasWidth <= 0f || canvasHeight <= 0f) return@detectTapGestures
+                        val nx = offset.x / canvasWidth
+                        val ny = offset.y / canvasHeight
+                        // Find closest unhooked debris within generous touch hit radius
+                        val hit = debrisList
+                            .filter { !it.hooked }
+                            .minByOrNull { hypot((it.x - nx).toDouble(), (it.y - ny).toDouble()) }
+                        if (hit != null && hypot((hit.x - nx).toDouble(), (hit.y - ny).toDouble()) < 0.16) {
+                            hit.hooked = true
+                            beams.add(TractorBeam(hit.id, 0f, isAuto = false))
+                        }
+                    }
+                }
+        ) {
+            // Read frameClock to recompose Canvas draw pass smoothly at 60 FPS
+            val tSec = (frameClock / 1_000_000_000.0).toFloat()
+            canvasWidth = size.width
+            canvasHeight = size.height
+
+            // Draw scrolling pixel starfield + void nebula band
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(WaxCrimson.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.25f, size.height * 0.28f),
+                    radius = size.width * 0.6f
+                )
+            )
+            stars.forEach { s ->
+                val sx = ((s.x + tSec * s.speed) % 1f) * size.width
+                val sy = s.y * size.height
+                drawRect(
+                    color = Parchment.copy(alpha = 0.55f),
+                    topLeft = Offset(sx, sy),
+                    size = androidx.compose.ui.geometry.Size(s.size, s.size)
+                )
+            }
+
+            // Asteroid belt scanline guides
+            drawLine(
+                color = CrtGreen.copy(alpha = 0.12f),
+                start = Offset(0f, size.height * 0.62f),
+                end = Offset(size.width, size.height * 0.62f),
+                strokeWidth = 1.5f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
+            )
+
+            val shipCenterX = size.width * 0.5f
+            val shipBob = sin(tSec * 2.6f) * 5f
+            val shipCenterY = size.height * 0.78f + shipBob
+
+            // Draw plasma tractor beams first
+            beams.forEach { b ->
+                val target = debrisList.find { it.id == b.targetDebrisId } ?: return@forEach
+                val start = Offset(shipCenterX, shipCenterY - 22f)
+                val end = Offset(target.x * size.width, target.y * size.height)
+                val beamColor = if (b.isAuto) CrtGreen else FrostCyan
+                drawLine(
+                    color = beamColor.copy(alpha = 0.35f),
+                    start = start,
+                    end = end,
+                    strokeWidth = 10f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = beamColor,
+                    start = start,
+                    end = end,
+                    strokeWidth = 3.5f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 6f), phase = -tSec * 80f)
+                )
+                drawCircle(
+                    color = beamColor,
+                    radius = 16f,
+                    center = end,
+                    style = Stroke(width = 2.5f)
+                )
+            }
+
+            // Draw drifting debris pixel sprites (FilterQuality.None!)
+            val debrisScale = (size.width / 115f).coerceIn(2.8f, 4.5f)
+            debrisList.forEach { d ->
+                val sprite = PixelSpriteEngine.getDebrisSprite(d.kind)
+                val dx = d.x * size.width
+                val dy = d.y * size.height
+                if (d.kind == 3) {
+                    // Subtle golden glow for Ancient Relic Chest
+                    drawCircle(
+                        color = BrassGold.copy(alpha = 0.22f),
+                        radius = 28f,
+                        center = Offset(dx, dy)
+                    )
+                }
+                drawPixelSprite(
+                    sprite = sprite,
+                    centerX = dx,
+                    centerY = dy,
+                    pixelScale = debrisScale
+                )
+            }
+
+            // Draw Rogue Trader Flagship sprite (normal or Golden Aquila Skin)
+            val flagshipSprite = PixelSpriteEngine.getFlagshipSprite(goldenAquilaSkin)
+            val shipScale = (size.width / 82f).coerceIn(3.8f, 6.0f)
+            // Engine thruster flicker
+            val flameH = 10f + (sin(tSec * 28f) * 4f)
+            drawRect(
+                color = if (goldenAquilaSkin) FrostCyan else FlameOrange,
+                topLeft = Offset(shipCenterX - 18f, shipCenterY + 24f),
+                size = androidx.compose.ui.geometry.Size(8f, flameH)
+            )
+            drawRect(
+                color = if (goldenAquilaSkin) FrostCyan else FlameOrange,
+                topLeft = Offset(shipCenterX + 10f, shipCenterY + 24f),
+                size = androidx.compose.ui.geometry.Size(8f, flameH)
+            )
+            drawPixelSprite(
+                sprite = flagshipSprite,
+                centerX = shipCenterX,
+                centerY = shipCenterY,
+                pixelScale = shipScale
+            )
+
+            // Draw floating pixel harvest numbers
+            floatTexts.forEach { ft ->
+                textPaint.color = ft.colorInt
+                textPaint.alpha = (ft.life.coerceIn(0f, 1f) * 255).toInt()
+                drawContext.canvas.nativeCanvas.drawText(
+                    ft.text,
+                    ft.x * size.width,
+                    ft.y * size.height,
+                    textPaint
+                )
+            }
+        }
+
+        // Top-left status overlay (Manual Pain Point vs Auto-Servitor Bliss)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(ObsidianHull.copy(alpha = 0.82f))
+                .border(
+                    1.dp,
+                    if (autoServitorActive) CrtGreen else BrassGold,
+                    RoundedCornerShape(4.dp)
+                )
+                .clickable(enabled = !autoServitorOwned, onClick = onQuickUnlockAuto)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PrecisionManufacturing,
+                contentDescription = "机仆状态",
+                tint = if (autoServitorActive) CrtGreen else BrassBright,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = when {
+                    autoServitorOwned -> "机仆托管: 永久全自动打捞中"
+                    autoServitorActive -> "机仆租用体验中 (${rentRemainingSec}s)"
+                    else -> "手动点击漂浮残骸打捞 · 点此解锁全自动机仆"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (autoServitorActive) CrtGreen else BrassBright
+            )
+        }
+
+        if (goldenAquilaSkin) {
+            WaxSealBadge(
+                text = "黄金鹰徽号 +35%",
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CabinCard(
+    type: CabinType,
+    level: Int,
+    assignedHeroName: String?,
+    isPreferredMatch: Boolean,
+    bonusPct: Int,
+    scrapCost: Long,
+    ceramiteCost: Long,
+    canAfford: Boolean,
+    onUpgrade: () -> Unit,
+    onAssignClick: () -> Unit,
+    onForgeOrangeGear: (() -> Unit)?
+) {
+    GothicCard(
+        borderColor = if (assignedHeroName != null) BrassGold else BrassDim.copy(alpha = 0.65f),
+        contentPadding = PaddingValues(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = type.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = BrassBright,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Lv.$level",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CrtGreen
+                    )
+                }
+                Text(
+                    text = "${type.subtitle} (${type.resourceLabel})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
+            GothicActionButton(
+                text = "升级 (${scrapCost}铁" + (if (ceramiteCost > 0) "/${ceramiteCost}钢" else "") + ")",
+                onClick = onUpgrade,
+                enabled = canAfford,
+                testTag = "upgrade_cabin_${type.name.lowercase()}"
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Hero Garrison Slot + Forge action for Gear Foundry
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(IronPanel)
+                    .border(
+                        1.dp,
+                        if (isPreferredMatch) CrtGreen else BrassDim.copy(alpha = 0.5f),
+                        RoundedCornerShape(4.dp)
+                    )
+                    .clickable(onClick = onAssignClick)
+                    .testTag("assign_cabin_${type.name.lowercase()}")
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PersonAdd,
+                    contentDescription = "委任英雄",
+                    tint = if (assignedHeroName != null) CrtGreen else BrassGold,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (assignedHeroName != null) {
+                        "驻守: $assignedHeroName (+$bonusPct%" + (if (isPreferredMatch) " 专精" else "") + ")"
+                    } else {
+                        "点击委任英雄 · 激活2技能生产加成"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (assignedHeroName != null) CrtGreen else Parchment
+                )
+            }
+
+            if (onForgeOrangeGear != null) {
+                GothicActionButton(
+                    text = "锻造橙装",
+                    onClick = onForgeOrangeGear,
+                    isCrimson = true,
+                    testTag = "forge_orange_gear_button"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroGarrisonDialog(
+    cabinType: CabinType,
+    state: GameState,
+    onAssign: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ownedHeroes = HeroCatalog.heroes.filter { state.heroes[it.id]?.owned == true }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            color = SteelPlate,
+            border = BorderStroke(1.5.dp, BrassGold)
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = "委任进驻 · ${cabinType.displayName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = BrassBright
+                )
+                Text(
+                    text = "委任专精对应舱室的英雄可触发 100% 生产2技能倍率",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ownedHeroes.forEach { template ->
+                        val inst = state.heroes[template.id]!!
+                        val isMatch = template.preferredCabin == cabinType
+                        val pct = if (isMatch) template.cabinBonusPerStarPct * inst.star
+                        else (template.cabinBonusPerStarPct * inst.star * 0.45f).toInt()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(IronPanel)
+                                .border(
+                                    1.dp,
+                                    if (isMatch) CrtGreen else BrassDim,
+                                    RoundedCornerShape(5.dp)
+                                )
+                                .clickable { onAssign(template.id) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "${template.name} (${inst.star}★)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = template.rarity.color
+                                    )
+                                    if (isMatch) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Filled.AutoAwesome,
+                                            contentDescription = "专精匹配",
+                                            tint = CrtGreen,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = template.skills[1].description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Text(
+                                text = "+$pct%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isMatch) CrtGreen else BrassGold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GothicActionButton(
+                        text = "撤回驻守",
+                        onClick = { onAssign(null) },
+                        isCrimson = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GothicActionButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}

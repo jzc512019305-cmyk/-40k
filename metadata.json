@@ -1,0 +1,6 @@
+{
+  "name": "星穹商敕",
+  "description": "《星穹商敕：虚空拾荒录》暗黑哥特太空歌剧拾荒模拟经营、像素放置卡牌养成与星域争霸竖屏手游 Demo",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

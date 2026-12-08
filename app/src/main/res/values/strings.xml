@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">星穹商敕</string>
+    <string name="app_full_title">星穹商敕：虚空拾荒录</string>
+    <string name="tab_bridge">舰桥拾荒</string>
+    <string name="tab_expedition">远征战团</string>
+    <string name="tab_sector">星域争霸</string>
+    <string name="tab_supply">商敕补给</string>
+    <string name="gm_title">GM 策划调试终端</string>
+    <string name="gm_open_desc">打开 GM 策划调试器</string>
+    <string name="import_portrait">导入本地立绘图片</string>
+    <string name="sandbox_pay_tag">沙盒模拟支付</string>
+</resources>
