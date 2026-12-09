@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.game.data.HeroCatalog
 import com.example.game.model.EquipRarity
 import com.example.game.model.EquipSet
@@ -56,12 +57,15 @@ import com.example.game.model.TemptationRewardKind
 import com.example.ui.components.ClickableChip
 import com.example.ui.components.CrtTerminalBox
 import com.example.ui.components.EquipmentArtCanvas
+import com.example.ui.components.GoldFoilText
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.GothicCard
+import com.example.ui.components.GothicFrameVariant
 import com.example.ui.components.HeroPortraitStage
 import com.example.ui.components.HeroPortraitThumb
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.WaxSealBadge
+import com.example.ui.components.formatCompactNumber
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
@@ -141,7 +145,7 @@ fun ImperialSupplyScreen(
 
         // VIP + Tickets + Stones + Smelter Banner
         item {
-            GothicCard(borderColor = BrassGold) {
+            GothicCard(variant = GothicFrameVariant.GOLDEN_HALL, borderColor = BrassGold) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -151,15 +155,14 @@ fun ImperialSupplyScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             WaxSealBadge(text = "金座商敕 VIP.${state.vipLevel}")
                             Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "模拟累充：¥${state.totalSimulatedSpendRmb}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = BrassBright
+                            GoldFoilText(
+                                text = "累充 ¥${state.totalSimulatedSpendRmb}",
+                                fontSize = 13.5.sp
                             )
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "抽券:${state.pullTickets} · 扫荡券:${state.sweepTickets} · 强化石:${state.starforgeStones}",
+                            text = "抽券:${state.pullTickets} · 扫荡券:${state.sweepTickets} · 强化石:${formatCompactNumber(state.starforgeStones)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = CrtGreen
                         )
@@ -242,7 +245,7 @@ fun ImperialSupplyScreen(
 
             // Forbidden Prismatic Deal Entry (Summons Lilith!)
             item {
-                GothicCard(borderColor = Color(0xFFFF4DA6)) {
+                GothicCard(variant = GothicFrameVariant.VELVET_LILITH, borderColor = Color(0xFFFF4DA6)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -475,7 +478,7 @@ fun ImperialSupplyScreen(
         } else {
             // ==================== TAB 1: 军械圣殿 (装备抽卡与礼包) ====================
             item {
-                GothicCard(borderColor = EquipRarity.PRISMATIC.color) {
+                GothicCard(variant = GothicFrameVariant.PRISMATIC_SUPREME, borderColor = EquipRarity.PRISMATIC.color) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -608,7 +611,12 @@ private fun ArmamentPackCard(
     testTag: String,
     onClick: () -> Unit
 ) {
-    GothicCard(borderColor = rarity.color) {
+    val cardVariant = when (rarity) {
+        EquipRarity.PRISMATIC -> GothicFrameVariant.PRISMATIC_SUPREME
+        EquipRarity.RED, EquipRarity.ORANGE -> GothicFrameVariant.GOLDEN_HALL
+        else -> GothicFrameVariant.VELVET_LILITH
+    }
+    GothicCard(variant = cardVariant, borderColor = rarity.color) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically

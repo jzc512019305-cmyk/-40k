@@ -28,8 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DirectionsBoat
-import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -62,26 +62,40 @@ import com.example.game.model.GameState
 import com.example.game.model.SlgFaction
 import com.example.ui.components.ClickableChip
 import com.example.ui.components.CrtTerminalBox
+import com.example.ui.components.FlagshipPhotoTweakDialog
+import com.example.ui.components.GoldFoilText
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.GothicCard
+import com.example.ui.components.GothicFrameVariant
 import com.example.ui.components.WaxSealBadge
+import com.example.ui.components.formatCompactNumber
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.CrtGreen
 import com.example.ui.theme.FrostCyan
+import com.example.ui.theme.GothicXiaoWeiFontFamily
+import com.example.ui.theme.IronPanel
 import com.example.ui.theme.ObsidianHull
 import com.example.ui.theme.Parchment
 import com.example.ui.theme.SteelPlate
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VoidPurple
 import java.io.File
+import kotlin.math.roundToInt
+
+private fun resolveDockCoilModel(customPathOrUrl: String?, bundledResId: Int): Any {
+    if (!customPathOrUrl.isNullOrBlank()) {
+        val clean = customPathOrUrl.substringBefore("?t=")
+        return if (clean.startsWith("/")) File(clean) else customPathOrUrl
+    }
+    return bundledResId
+}
 
 /**
- * 【皇家星港船坞】
- * - 6 Warships (3 Frigates / 2 Cruisers / 1 Golden Cathedral Battleship)
- * - 4 Permanent-Stacking Ship Skins (including Rainbow Prismatic Sovereign)
- * - Direct 【✨ AI 一键生成战舰立绘】 + Local Upload per ship
+ * 【皇家星港船坞】 Turn 7 Upgraded:
+ * - Real HD Warship & Skin Photographs on every card (custom file/URL -> bundled HD drawable)
+ * - Direct Flagship Visual Calibration (Scale 70%~120%, Pure-Black Blend, Custom URL, Local Upload)
+ * - 6 Warships (3 Frigates / 2 Cruisers / 1 Golden Cathedral Battleship) + 4 Stacking Skins
  */
 @Composable
 fun ShipDockDialog(
@@ -93,23 +107,44 @@ fun ShipDockDialog(
     onEquipSkin: (String?) -> Unit,
     onBuySkinRmb: (String) -> Unit,
     onAiGenerateShipArt: (ShipSpec) -> Unit,
-    onUploadShipArt: (shipId: String, uri: Uri) -> Unit,
+    onUploadArtByKey: (artKey: String, uri: Uri) -> Unit,
+    onSetArtUrlByKey: (artKey: String, url: String) -> Unit,
+    onResetArtByKey: (artKey: String) -> Unit,
+    onUpdateShipPhotoScale: (Float) -> Unit,
+    onToggleShipBlackBlend: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0=6艘战舰, 1=4款船皮
-    var uploadTargetShipId by remember { mutableStateOf<String?>(null) }
+    var uploadTargetArtKey by remember { mutableStateOf<String?>(null) }
+    var showVisualTweakDialog by remember { mutableStateOf(false) }
 
-    val shipArtPicker = rememberLauncherForActivityResult(
+    val artPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
-        val sid = uploadTargetShipId
-        if (uri != null && sid != null) {
-            onUploadShipArt(sid, uri)
+        val key = uploadTargetArtKey
+        if (uri != null && key != null) {
+            onUploadArtByKey(key, uri)
         }
-        uploadTargetShipId = null
+        uploadTargetArtKey = null
     }
 
     val bonuses = state.fleetBonuses
+    val activeVisual = remember(
+        state.activeShipId,
+        state.ownedSkinIds,
+        state.activeSkinId,
+        state.customArtPaths,
+        state.shipDisplayPreferSkin
+    ) {
+        ShipsData.resolveActiveShipVisual(
+            activeShipId = state.activeShipId,
+            ownedSkinIds = state.ownedSkinIds,
+            activeSkinId = state.activeSkinId,
+            customArtPaths = state.customArtPaths,
+            preferSkin = state.shipDisplayPreferSkin
+        )
+    }
+
     val playerSectorScore = remember(state.sectorNodes) {
         state.sectorNodes.filter { it.owner == SlgFaction.PLAYER_ALLIANCE }.sumOf { it.score }
     }
@@ -124,10 +159,10 @@ fun ShipDockDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.90f),
+                .fillMaxHeight(0.91f),
             shape = RoundedCornerShape(10.dp),
             color = SteelPlate,
-            border = BorderStroke(1.5.dp, BrassGold)
+            border = BorderStroke(1.6.dp, BrassGold)
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
                 // Header
@@ -137,11 +172,10 @@ fun ShipDockDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "⚓ 皇家星港船坞 · 旗舰与涂装体系",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = BrassBright,
-                            fontWeight = FontWeight.Bold
+                        GoldFoilText(
+                            text = "⚓ 皇家星港船坞 · 旗舰与涂装圣殿",
+                            fontSize = 16.sp,
+                            fontFamily = GothicXiaoWeiFontFamily
                         )
                         Text(
                             text = "现役旗舰：${bonuses.activeShip.name} · ${bonuses.beamCount}道牵引光束",
@@ -165,6 +199,51 @@ fun ShipDockDialog(
                         text = "> 兵力上限+${bonuses.maxManpowerBonus} · 耐久上限 ${state.maxFleetDurability} · 已藏船皮 ${ownedSkins.size}/4（永久叠加）",
                         style = MaterialTheme.typography.labelSmall,
                         color = BrassBright
+                    )
+                }
+
+                Spacer(Modifier.height(7.dp))
+
+                // Quick Bridge Flagship Real-Photo Calibration Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(IronPanel)
+                        .border(1.dp, BrassDim.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                        .clickable { showVisualTweakDialog = true }
+                        .testTag("ship_dock_open_tweak_button")
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = "旗舰真图微调",
+                            tint = BrassBright,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Column {
+                            Text(
+                                text = "主界面旗舰真图参数 · 缩放 ${(state.shipPhotoScale * 100).roundToInt()}% · ${if (state.shipBlackBlendEnabled) "纯黑抠图开" else "常规混合"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrassBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "支持自定义图床 URL、本地上传与舰体视觉缩放校准",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    Text(
+                        text = "校准 ›",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CrtGreen,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
@@ -220,8 +299,8 @@ fun ShipDockDialog(
                                 onBuyRmb = { onBuyShipRmb(ship.id) },
                                 onAiGenerate = { onAiGenerateShipArt(ship) },
                                 onUploadLocal = {
-                                    uploadTargetShipId = ship.id
-                                    shipArtPicker.launch(
+                                    uploadTargetArtKey = artKey
+                                    artPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 }
@@ -242,7 +321,7 @@ fun ShipDockDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "涂装属性只要拥有即永久全局叠加，可自由切换外观涂装！",
+                                        text = "涂装属性只要拥有即永久全局叠加！点击缩略图或下方按钮可自由切换主界面形态。",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Parchment,
                                         modifier = Modifier.weight(1f)
@@ -260,18 +339,40 @@ fun ShipDockDialog(
                         items(ShipsData.allSkins, key = { it.id }) { skin ->
                             val owned = skin.id in ownedSkins
                             val active = state.activeSkinId == skin.id
+                            val skinArtKey = ShipsData.artKeyForSkin(skin.id)
                             SkinCard(
                                 skin = skin,
                                 owned = owned,
                                 active = active,
+                                savedArtPath = state.customArtPaths[skinArtKey],
                                 onEquip = { onEquipSkin(skin.id) },
-                                onBuy = { onBuySkinRmb(skin.id) }
+                                onBuy = { onBuySkinRmb(skin.id) },
+                                onUploadLocal = {
+                                    uploadTargetArtKey = skinArtKey
+                                    artPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showVisualTweakDialog) {
+        FlagshipPhotoTweakDialog(
+            visual = activeVisual,
+            photoScale = state.shipPhotoScale,
+            blackBlendEnabled = state.shipBlackBlendEnabled,
+            onScaleChange = onUpdateShipPhotoScale,
+            onBlackBlendToggle = onToggleShipBlackBlend,
+            onUploadLocal = { uri -> onUploadArtByKey(activeVisual.activeArtKey, uri) },
+            onSaveCustomUrl = { url -> onSetArtUrlByKey(activeVisual.activeArtKey, url) },
+            onResetToBundled = { onResetArtByKey(activeVisual.activeArtKey) },
+            onDismiss = { showVisualTweakDialog = false }
+        )
     }
 }
 
@@ -288,11 +389,11 @@ private fun canUnlockShipByProgress(ship: ShipSpec, state: GameState, sectorScor
 
 private fun freeUnlockLabel(ship: ShipSpec, state: GameState, sectorScore: Int): String? {
     return when {
-        ship.scrapCost != null -> "${ship.scrapCost / 1000}K废铁解锁"
+        ship.scrapCost != null -> "${formatCompactNumber(ship.scrapCost)}废铁解锁"
         ship.requiresSectorScore != null -> "星域积分 ${sectorScore}/${ship.requiresSectorScore} 领"
         ship.requiresSector2 && ship.crystalCost != null ->
-            if (state.unlockedSectorMax >= 2) "${ship.crystalCost}晶解锁" else "需解锁星区2"
-        ship.crystalCost != null -> "${ship.crystalCost}晶解锁"
+            if (state.unlockedSectorMax >= 2) "${formatCompactNumber(ship.crystalCost)}晶解锁" else "需解锁星区2"
+        ship.crystalCost != null -> "${formatCompactNumber(ship.crystalCost)}晶解锁"
         ship.requiresTotalSpendRmb != null -> "累充¥${state.totalSimulatedSpendRmb}/¥${ship.requiresTotalSpendRmb}免费领"
         else -> null
     }
@@ -313,12 +414,17 @@ private fun ShipCard(
     onAiGenerate: () -> Unit,
     onUploadLocal: () -> Unit
 ) {
-    val cleanModel: Any? = savedArtPath?.takeIf { it.isNotBlank() }?.let { raw ->
-        val p = raw.substringBefore("?t=")
-        if (p.startsWith("/")) File(p) else raw
+    val imageModel = remember(savedArtPath, ship.id) {
+        resolveDockCoilModel(savedArtPath, ShipsData.bundledDrawableForShip(ship.id))
+    }
+    val variant = when {
+        ship.id == "celestial_glory" -> GothicFrameVariant.GOLDEN_HALL
+        active -> GothicFrameVariant.CRT_TERMINAL
+        else -> GothicFrameVariant.IRON_BRASS
     }
 
     GothicCard(
+        variant = variant,
         borderColor = when {
             active -> CrtGreen
             ship.id == "celestial_glory" -> BrassBright
@@ -327,40 +433,48 @@ private fun ShipCard(
         },
         contentPadding = PaddingValues(10.dp)
     ) {
-        // Ship Artwork Preview Banner (16:9-ish wide)
+        // Real HD Ship Artwork Banner (16:9-ish wide)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(104.dp)
+                .height(114.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(
-                    Brush.horizontalGradient(listOf(ObsidianHull, ship.hullColor, ObsidianHull))
-                )
-                .border(1.dp, ship.trimColor.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                .background(Color.Black)
+                .border(1.dp, ship.trimColor.copy(alpha = 0.78f), RoundedCornerShape(6.dp))
         ) {
-            if (cleanModel != null) {
-                AsyncImage(
-                    model = cleanModel,
-                    contentDescription = ship.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Column(
-                    modifier = Modifier.align(Alignment.CenterStart).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.DirectionsBoat, contentDescription = null, tint = ship.trimColor, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(ship.shipClass.label, style = MaterialTheme.typography.labelMedium, color = ship.trimColor, fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        text = ship.subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Parchment
+            AsyncImage(
+                model = imageModel,
+                contentDescription = ship.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            // Subtle bottom readability gradient
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, ObsidianHull.copy(alpha = 0.85f)))
                     )
-                }
+            )
+
+            // Top-left class badge
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ObsidianHull.copy(alpha = 0.78f))
+                    .border(1.dp, ship.trimColor.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "${ship.shipClass.label} · 比例 ${(ship.shipClass.visualScaleMultiplier * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                    color = ship.trimColor,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             // Top-right AI Generate & Upload buttons for this ship
@@ -387,7 +501,7 @@ private fun ShipCard(
                     }
                     Spacer(Modifier.width(3.dp))
                     Text(
-                        text = if (isGenerating) "生成中..." else "✨AI战舰绘",
+                        text = if (isGenerating) "生成中..." else "✨AI重绘",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFFFD6F0),
                         fontWeight = FontWeight.Bold
@@ -486,10 +600,23 @@ private fun SkinCard(
     skin: ShipSkinSpec,
     owned: Boolean,
     active: Boolean,
+    savedArtPath: String?,
     onEquip: () -> Unit,
-    onBuy: () -> Unit
+    onBuy: () -> Unit,
+    onUploadLocal: () -> Unit
 ) {
+    val imageModel = remember(savedArtPath, skin.id) {
+        resolveDockCoilModel(savedArtPath, ShipsData.bundledDrawableForSkin(skin.id))
+    }
+    val variant = when (skin.id) {
+        "prismatic_sovereign" -> GothicFrameVariant.PRISMATIC_SUPREME
+        "velvet_amethyst" -> GothicFrameVariant.VELVET_LILITH
+        "crimson_mechanicus" -> GothicFrameVariant.CRIMSON_WAX
+        else -> GothicFrameVariant.GOLDEN_HALL
+    }
+
     GothicCard(
+        variant = variant,
         borderColor = if (skin.isPrismatic) Color(0xFFFF66E5) else if (active) CrtGreen else skin.trimTint,
         contentPadding = PaddingValues(10.dp)
     ) {
@@ -497,31 +624,55 @@ private fun SkinCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Real HD Skin Photo Thumbnail + Quick Upload button
             Box(
                 modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        if (skin.isPrismatic) {
-                            Brush.sweepGradient(
-                                listOf(Color(0xFFFF3B6B), Color(0xFFFFB830), CrtGreen, FrostCyan, VoidPurple, Color(0xFFFF66E5))
-                            )
-                        } else {
-                            Brush.linearGradient(listOf(skin.hullTint, skin.trimTint))
-                        }
+                    .size(width = 88.dp, height = 58.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color.Black)
+                    .border(
+                        width = if (active) 2.dp else 1.4.dp,
+                        color = if (active) CrtGreen else skin.trimTint,
+                        shape = RoundedCornerShape(7.dp)
                     )
-                    .border(1.5.dp, skin.trimTint, RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.Palette, contentDescription = skin.name, tint = Color.White, modifier = Modifier.size(24.dp))
+                AsyncImage(
+                    model = imageModel,
+                    contentDescription = skin.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(3.dp)
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(ObsidianHull.copy(alpha = 0.82f))
+                        .border(0.8.dp, CrtGreen, RoundedCornerShape(4.dp))
+                        .clickable(onClick = onUploadLocal),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AddPhotoAlternate,
+                        contentDescription = "更换涂装真图",
+                        tint = CrtGreen,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(skin.name, style = MaterialTheme.typography.titleSmall, color = skin.trimTint, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = skin.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = skin.trimTint,
+                        fontWeight = FontWeight.Bold
+                    )
                     if (owned) {
                         Spacer(Modifier.width(6.dp))
-                        Text("[已激活永久加成]", style = MaterialTheme.typography.labelSmall, color = CrtGreen)
+                        Text("[永久叠加]", style = MaterialTheme.typography.labelSmall, color = CrtGreen)
                     }
                 }
                 Text(skin.perkSummary, style = MaterialTheme.typography.labelSmall, color = Parchment)
@@ -533,7 +684,7 @@ private fun SkinCard(
         Spacer(Modifier.height(7.dp))
         if (owned) {
             GothicActionButton(
-                text = if (active) "✓ 当前旗舰已涂装" else "应用此涂装外观",
+                text = if (active) "✓ 当前主界面已应用此涂装" else "应用此涂装至主界面旗舰",
                 onClick = onEquip,
                 enabled = !active,
                 isCrt = !active,

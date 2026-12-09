@@ -47,10 +47,11 @@ class GameRepository(private val context: Context) {
             if (diskPath != null) inst.copy(customPortraitUri = diskPath) else inst
         }
         val mergedLilith = artPaths[PortraitPromptsData.LILITH_ART_KEY] ?: loaded.customTemptressUri
+        val mergedArtPaths = loaded.customArtPaths + artPaths
         return loaded.copy(
             heroes = mergedHeroes,
             customTemptressUri = mergedLilith,
-            customArtPaths = artPaths
+            customArtPaths = mergedArtPaths
         )
     }
 
@@ -100,6 +101,17 @@ class GameRepository(private val context: Context) {
             val ownedSkinsArr = JSONArray()
             state.ownedSkinIds.forEach { ownedSkinsArr.put(it) }
             put("ownedSkinIds", ownedSkinsArr)
+            // Turn 7: Real Flagship Photo Preferences & Custom Art URLs
+            put("shipDisplayPreferSkin", state.shipDisplayPreferSkin)
+            put("shipPhotoScale", state.shipPhotoScale.toDouble())
+            put("shipBlackBlendEnabled", state.shipBlackBlendEnabled)
+            val customUrlObj = JSONObject()
+            state.customArtPaths.forEach { (k, v) ->
+                if (v.startsWith("http://") || v.startsWith("https://")) {
+                    customUrlObj.put(k, v)
+                }
+            }
+            put("customArtUrls", customUrlObj)
             // Manpower & Forge Auto
             put("manpower", state.manpower)
             put("permanentManpowerBonus", state.permanentManpowerBonus)
@@ -493,6 +505,18 @@ class GameRepository(private val context: Context) {
             ?.takeIf { it in ownedSkins }
             ?: if (goldenLegacy && !root.has("activeSkinId")) "golden_aquila" else null
 
+        val customUrlMap = mutableMapOf<String, String>()
+        root.optJSONObject("customArtUrls")?.let { uObj ->
+            val keys = uObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = uObj.optString(k, "").trim()
+                if (v.startsWith("http://") || v.startsWith("https://")) {
+                    customUrlMap[k] = v
+                }
+            }
+        }
+
         val maxDurabilityForShip = 2000 + (ShipsData.shipsById[activeShip]?.fleetDurabilityBonus ?: 0)
 
         return GameState(
@@ -509,6 +533,7 @@ class GameRepository(private val context: Context) {
             equipments = equipmentsList,
             equipGachaPity = root.optInt("equipGachaPity", 0),
             customTemptressUri = root.optString("customTemptressUri", "").ifBlank { null },
+            customArtPaths = customUrlMap,
             customGeminiApiKey = root.optString("customGeminiApiKey", ""),
             warpPrivilegeOwned = root.optBoolean("warpPrivilegeOwned", false),
             sweepTickets = root.optInt("sweepTickets", default.sweepTickets).coerceAtLeast(0),
@@ -517,6 +542,9 @@ class GameRepository(private val context: Context) {
             activeShipId = activeShip,
             ownedSkinIds = ownedSkins,
             activeSkinId = activeSkin,
+            shipDisplayPreferSkin = root.optBoolean("shipDisplayPreferSkin", true),
+            shipPhotoScale = root.optDouble("shipPhotoScale", 1.0).toFloat().coerceIn(0.70f, 1.20f),
+            shipBlackBlendEnabled = root.optBoolean("shipBlackBlendEnabled", true),
             manpower = root.optInt("manpower", default.manpower).coerceAtLeast(0),
             permanentManpowerBonus = root.optInt("permanentManpowerBonus", 0),
             manpowerRegenAccSec = root.optInt("manpowerRegenAccSec", 0),

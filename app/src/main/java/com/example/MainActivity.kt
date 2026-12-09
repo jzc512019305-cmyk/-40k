@@ -56,21 +56,31 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.game.data.PortraitPromptsData
-import com.example.game.data.ShipsData
 import com.example.game.model.GameTab
 import com.example.game.model.OfflineReport
 import com.example.game.viewmodel.GameViewModel
 import com.example.ui.components.ArtStudioDialog
 import com.example.ui.components.CrtTerminalBox
 import com.example.ui.components.GmDebugDialog
-import com.example.ui.components.GmFloatingGearButton
+import com.example.ui.components.GoldFoilText
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.TemptationRechargeModal
 import com.example.ui.components.TopResourceHud
 import com.example.ui.components.WaxSealBadge
+import com.example.ui.components.formatCompactNumber
 import com.example.ui.screens.BestiaryOverlay
 import com.example.ui.screens.BridgeSalvageScreen
 import com.example.ui.screens.CargoHoldDialog
@@ -89,6 +99,7 @@ import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.CrtGreen
+import com.example.ui.theme.NotoSerifScFontFamily
 import com.example.ui.theme.ObsidianHull
 import com.example.ui.theme.StarWarrantTheme
 import com.example.ui.theme.SteelPlate
@@ -190,6 +201,7 @@ fun StarWarrantApp(
                         state = state,
                         onOpenManpowerRecruit = { viewModel.toggleManpowerRecruit(true) },
                         onOpenCargoHold = { viewModel.toggleCargoHold(true) },
+                        onOpenGmPanel = { viewModel.toggleGmPanel(true) },
                         modifier = Modifier.statusBarsPadding()
                     )
                 },
@@ -219,7 +231,13 @@ fun StarWarrantApp(
                             onAssignHero = viewModel::assignHeroToCabin,
                             onOpenShipDock = { viewModel.toggleShipDock(true) },
                             onAiGenerateActiveShipArt = viewModel::generateActiveShipAiPortrait,
-                            onQuickNavigateSupply = { viewModel.selectTab(GameTab.SUPPLY) }
+                            onQuickNavigateSupply = { viewModel.selectTab(GameTab.SUPPLY) },
+                            onSelectPreferSkin = viewModel::setShipDisplayPreferSkin,
+                            onUpdateShipPhotoScale = viewModel::setShipPhotoScale,
+                            onToggleShipBlackBlend = viewModel::setShipBlackBlendEnabled,
+                            onUploadFlagshipArt = viewModel::uploadSingleArt,
+                            onSetFlagshipArtUrl = viewModel::setCustomArtUrl,
+                            onResetFlagshipArt = viewModel::deleteCustomArt
                         )
                         GameTab.EXPEDITION -> ExpeditionScreen(
                             state = state,
@@ -344,14 +362,7 @@ fun StarWarrantApp(
                 }
             }
 
-            // Top-Right Semi-Transparent Floating GM Debugger Gear Icon
-            GmFloatingGearButton(
-                onClick = { viewModel.toggleGmPanel(true) },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 6.dp, end = 8.dp)
-            )
+            // (GM gear is now docked cleanly inside TopResourceHud left of 货仓 — zero overlap with 兵力!)
 
             // Crisp CRT Toast Banner
             AnimatedVisibility(
@@ -444,7 +455,11 @@ fun StarWarrantApp(
             onEquipSkin = viewModel::equipSkin,
             onBuySkinRmb = viewModel::buySkinSandboxRmb,
             onAiGenerateShipArt = viewModel::generateShipAiPortrait,
-            onUploadShipArt = { shipId, uri -> viewModel.uploadSingleArt(ShipsData.artKeyForShip(shipId), uri) },
+            onUploadArtByKey = viewModel::uploadSingleArt,
+            onSetArtUrlByKey = viewModel::setCustomArtUrl,
+            onResetArtByKey = viewModel::deleteCustomArt,
+            onUpdateShipPhotoScale = viewModel::setShipPhotoScale,
+            onToggleShipBlackBlend = viewModel::setShipBlackBlendEnabled,
             onDismiss = { viewModel.toggleShipDock(false) }
         )
     }
@@ -524,45 +539,143 @@ fun StarWarrantApp(
     }
 }
 
+/**
+ * Turn 7 Dark-Gold Sanctum Temple Navigation Dock:
+ * - Forged dark-bronze metallic gradient pedestal + top golden cornice ridge
+ * - Selected tab receives a Gothic golden arch highlight frame + glowing top diamond spire
+ * - Strictly preserves WindowInsets.navigationBars padding for edge-to-edge compliance
+ */
 @Composable
 private fun GothicBottomNavigationBar(
     activeTab: GameTab,
     onSelectTab: (GameTab) -> Unit
 ) {
-    NavigationBar(
-        containerColor = SteelPlate,
-        contentColor = BrassBright,
-        windowInsets = WindowInsets.navigationBars,
-        modifier = Modifier.border(BorderStroke(1.dp, BrassDim.copy(alpha = 0.6f)))
-    ) {
-        GameTab.entries.forEach { tab ->
-            val selected = tab == activeTab
-            val icon = when (tab) {
-                GameTab.BRIDGE -> if (selected) Icons.Filled.Build else Icons.Outlined.Build
-                GameTab.EXPEDITION -> if (selected) Icons.Filled.Groups else Icons.Outlined.Groups
-                GameTab.SECTOR -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
-                GameTab.SUPPLY -> if (selected) Icons.Filled.CardGiftcard else Icons.Outlined.CardGiftcard
-            }
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelectTab(tab) },
-                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
-                icon = { Icon(imageVector = icon, contentDescription = tab.title) },
-                label = {
-                    Text(
-                        text = tab.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = BrassBright,
-                    selectedTextColor = BrassBright,
-                    indicatorColor = WaxCrimson.copy(alpha = 0.55f),
-                    unselectedIconColor = TextSecondary,
-                    unselectedTextColor = TextSecondary
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF1D1814), Color(0xFF100E12), Color(0xFF0A090C))
                 )
             )
+            .navigationBarsPadding()
+    ) {
+        // Forged brass top cornice line
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.6.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            BrassDim.copy(alpha = 0.45f),
+                            BrassGold,
+                            BrassBright,
+                            BrassGold,
+                            BrassDim.copy(alpha = 0.45f)
+                        )
+                    )
+                )
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GameTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                val icon = when (tab) {
+                    GameTab.BRIDGE -> if (selected) Icons.Filled.Build else Icons.Outlined.Build
+                    GameTab.EXPEDITION -> if (selected) Icons.Filled.Groups else Icons.Outlined.Groups
+                    GameTab.SECTOR -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
+                    GameTab.SUPPLY -> if (selected) Icons.Filled.CardGiftcard else Icons.Outlined.CardGiftcard
+                }
+                val archShape = RoundedCornerShape(
+                    topStart = 12.dp,
+                    topEnd = 12.dp,
+                    bottomStart = 4.dp,
+                    bottomEnd = 4.dp
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .clip(archShape)
+                        .background(
+                            if (selected) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFF422227).copy(alpha = 0.92f),
+                                        Color(0xFF281912).copy(alpha = 0.95f),
+                                        Color(0xFF141115)
+                                    )
+                                )
+                            } else {
+                                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                            }
+                        )
+                        .then(
+                            if (selected) {
+                                Modifier.border(
+                                    width = 1.2.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(BrassBright, BrassGold.copy(alpha = 0.7f), BrassDim.copy(alpha = 0.35f))
+                                    ),
+                                    shape = archShape
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable { onSelectTab(tab) }
+                        .testTag("nav_tab_${tab.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Glowing top diamond spire indicator on active tab
+                    if (selected) {
+                        Canvas(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 2.dp)
+                                .size(width = 14.dp, height = 7.dp)
+                        ) {
+                            val cx = size.width / 2f
+                            val p = Path().apply {
+                                moveTo(cx, 0f)
+                                lineTo(cx + 5f, size.height * 0.55f)
+                                lineTo(cx, size.height)
+                                lineTo(cx - 5f, size.height * 0.55f)
+                                close()
+                            }
+                            drawPath(p, BrassBright)
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(top = if (selected) 4.dp else 0.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = tab.title,
+                            tint = if (selected) BrassBright else TextSecondary,
+                            modifier = Modifier.size(if (selected) 21.dp else 19.dp)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.title,
+                            fontFamily = NotoSerifScFontFamily,
+                            fontSize = if (selected) 10.5.sp else 10.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) BrassBright else TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -575,9 +688,9 @@ private fun OfflineReportDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(10.dp),
             color = SteelPlate,
-            border = BorderStroke(1.5.dp, BrassGold)
+            border = BorderStroke(1.6.dp, BrassGold)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -593,15 +706,15 @@ private fun OfflineReportDialog(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(
+                GoldFoilText(
                     text = "旗舰机魂离线巡航汇报",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = BrassBright
+                    fontSize = 18.sp,
+                    fontFamily = NotoSerifScFontFamily
                 )
                 Spacer(Modifier.height(8.dp))
                 CrtTerminalBox {
                     Text(
-                        text = "> 回收废铁：+${report.scrapEarned}\n> 精炼陶钢：+${report.ceramiteEarned}\n> 普罗米燃料：+${report.fuelEarned}",
+                        text = "> 回收废铁：+${formatCompactNumber(report.scrapEarned)}\n> 精炼陶钢：+${formatCompactNumber(report.ceramiteEarned)}\n> 普罗米燃料：+${formatCompactNumber(report.fuelEarned)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = CrtGreen
                     )

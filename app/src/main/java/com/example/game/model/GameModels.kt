@@ -443,6 +443,10 @@ data class GameState(
     val activeShipId: String = "rust_raider",
     val ownedSkinIds: Set<String> = emptySet(),
     val activeSkinId: String? = null,
+    // Turn 7: Real Flagship Photo Display Preferences
+    val shipDisplayPreferSkin: Boolean = true,
+    val shipPhotoScale: Float = 1.0f,
+    val shipBlackBlendEnabled: Boolean = true,
     // Manpower & Recruitment Loop
     val manpower: Int = 120,
     val permanentManpowerBonus: Int = 0,

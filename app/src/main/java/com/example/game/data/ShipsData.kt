@@ -1,6 +1,8 @@
 package com.example.game.data
 
+import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
+import com.example.R
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassGold
 import com.example.ui.theme.CrimsonBright
@@ -8,10 +10,15 @@ import com.example.ui.theme.CrtGreen
 import com.example.ui.theme.FrostCyan
 import com.example.ui.theme.VoidPurple
 
-enum class ShipClass(val label: String, val beamCount: Int, val widthFraction: Float) {
-    FRIGATE("护卫舰", 1, 0.56f),
-    CRUISER("巡洋舰", 2, 0.65f),
-    BATTLESHIP("黄金战列舰", 3, 0.74f)
+enum class ShipClass(
+    val label: String,
+    val beamCount: Int,
+    val widthFraction: Float,
+    val visualScaleMultiplier: Float
+) {
+    FRIGATE("护卫舰", 1, 0.78f, 0.78f),
+    CRUISER("巡洋舰", 2, 0.84f, 0.89f),
+    BATTLESHIP("黄金战列舰", 3, 0.90f, 1.00f)
 }
 
 data class ShipSpec(
@@ -267,6 +274,83 @@ object ShipsData {
     val skinsById: Map<String, ShipSkinSpec> = allSkins.associateBy { it.id }
 
     fun artKeyForShip(shipId: String): String = "ship_$shipId"
+
+    fun artKeyForSkin(skinId: String): String = "skin_$skinId"
+
+    @DrawableRes
+    fun bundledDrawableForShip(shipId: String): Int = when (shipId) {
+        "celestial_glory" -> R.drawable.img_ship_battleship_1796817819860
+        "dauntless_cruiser", "templar_cruiser" -> R.drawable.img_ship_cruiser_1796817820638
+        else -> R.drawable.img_ship_frigate_1796817819914
+    }
+
+    @DrawableRes
+    fun bundledDrawableForSkin(skinId: String): Int = when (skinId) {
+        "prismatic_sovereign" -> R.drawable.img_skin_prismatic_sovereign_1796817821600
+        "velvet_amethyst" -> R.drawable.img_skin_velvet_amethyst_1796817821203
+        "crimson_cog" -> R.drawable.img_ship_cruiser_1796817820638
+        else -> R.drawable.img_ship_battleship_1796817819860
+    }
+
+    data class ActiveShipVisual(
+        val shipSpec: ShipSpec,
+        val activeSkin: ShipSkinSpec?,
+        val showingSkin: Boolean,
+        val activeArtKey: String,
+        val customPathOrUrl: String?,
+        @DrawableRes val bundledResId: Int,
+        val shipCustomPathOrUrl: String?,
+        @DrawableRes val shipBundledResId: Int,
+        val skinCustomPathOrUrl: String?,
+        @DrawableRes val skinBundledResId: Int?,
+        val displayTitle: String,
+        val accentColor: Color,
+        val isPrismaticAura: Boolean
+    )
+
+    /**
+     * Unified 3-tier flagship visual resolver (IndexedDB/Local files & Custom URL -> Bundled HD Drawable).
+     * Mirrors useActiveShipVisual() so Bridge, Thumbnails, and Ship Dock share identical live image priority.
+     */
+    fun resolveActiveShipVisual(
+        activeShipId: String,
+        ownedSkinIds: Set<String>,
+        activeSkinId: String?,
+        customArtPaths: Map<String, String>,
+        preferSkin: Boolean
+    ): ActiveShipVisual {
+        val ship = shipsById[activeShipId] ?: allShips.first()
+        val skin = activeSkinId?.takeIf { it in ownedSkinIds }?.let { skinsById[it] }
+        val showingSkin = skin != null && preferSkin
+
+        val shipKey = artKeyForShip(ship.id)
+        val skinKey = skin?.let { artKeyForSkin(it.id) }
+        val shipCustom = customArtPaths[shipKey]?.takeIf { it.isNotBlank() }
+        val skinCustom = skinKey?.let { customArtPaths[it]?.takeIf { p -> p.isNotBlank() } }
+
+        val shipRes = bundledDrawableForShip(ship.id)
+        val skinRes = skin?.let { bundledDrawableForSkin(it.id) }
+
+        val activeKey = if (showingSkin && skinKey != null) skinKey else shipKey
+        val activeCustom = if (showingSkin) skinCustom else shipCustom
+        val activeBundled = if (showingSkin && skinRes != null) skinRes else shipRes
+
+        return ActiveShipVisual(
+            shipSpec = ship,
+            activeSkin = skin,
+            showingSkin = showingSkin,
+            activeArtKey = activeKey,
+            customPathOrUrl = activeCustom,
+            bundledResId = activeBundled,
+            shipCustomPathOrUrl = shipCustom,
+            shipBundledResId = shipRes,
+            skinCustomPathOrUrl = skinCustom,
+            skinBundledResId = skinRes,
+            displayTitle = if (showingSkin && skin != null) "${ship.shortName} · ${skin.name}" else ship.name,
+            accentColor = if (showingSkin && skin != null) skin.trimTint else ship.trimColor,
+            isPrismaticAura = skin?.isPrismatic == true
+        )
+    }
 
     fun computeBonuses(
         activeShipId: String,

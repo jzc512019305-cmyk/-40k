@@ -57,6 +57,7 @@ import com.example.ui.components.GothicCard
 import com.example.ui.components.HeroPortraitThumb
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.WaxSealBadge
+import com.example.ui.components.formatCompactNumber
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
@@ -117,13 +118,13 @@ fun HeroArmamentPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "总战力：$heroPower (装+${bonuses.equipPowerScore})",
+                    text = "总战力：${formatCompactNumber(heroPower)} (装+${formatCompactNumber(bonuses.equipPowerScore)})",
                     style = MaterialTheme.typography.titleSmall,
                     color = CrtGreen,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "星铸强化石：${state.starforgeStones}",
+                    text = "星铸强化石：${formatCompactNumber(state.starforgeStones)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = BrassBright,
                     fontWeight = FontWeight.Bold

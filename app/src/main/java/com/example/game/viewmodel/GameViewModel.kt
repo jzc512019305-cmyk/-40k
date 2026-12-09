@@ -354,28 +354,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         var label = ""
         val critTag = if (isCrit) "暴击!" else ""
-        val stoneTag = if (extraStones > 0L) " +${extraStones}石" else ""
+        val stoneTag = if (extraStones > 0L) " +${compactPopupAmt(extraStones)}石" else ""
         _state.update { st ->
             when (effectiveKind) {
                 0 -> {
                     val amt = (38 * totalMult).roundToInt().toLong()
-                    label = "${critTag}+$amt 废铁$stoneTag"
+                    label = "${critTag}+${compactPopupAmt(amt)} 废铁$stoneTag"
                     st.copy(scrap = st.scrap + amt, starforgeStones = st.starforgeStones + extraStones)
                 }
                 1 -> {
                     val amt = (14 * totalMult).roundToInt().toLong()
-                    label = "${critTag}+$amt 陶钢$stoneTag"
+                    label = "${critTag}+${compactPopupAmt(amt)} 陶钢$stoneTag"
                     st.copy(ceramite = st.ceramite + amt, starforgeStones = st.starforgeStones + extraStones)
                 }
                 2 -> {
                     val amt = (12 * totalMult).roundToInt().toLong()
-                    label = "${critTag}+$amt 燃料$stoneTag"
+                    label = "${critTag}+${compactPopupAmt(amt)} 燃料$stoneTag"
                     st.copy(fuel = st.fuel + amt, starforgeStones = st.starforgeStones + extraStones)
                 }
                 else -> {
                     val cry = (28 * fleet.orderIncomeMult * critMult).roundToInt().toLong()
                     val scrapBonus = (50 * totalMult).roundToInt().toLong()
-                    label = "${critTag}+$cry 虚空晶!$stoneTag"
+                    label = "${critTag}+${compactPopupAmt(cry)} 虚空晶!$stoneTag"
                     st.copy(
                         voidCrystals = st.voidCrystals + cry,
                         scrap = st.scrap + scrapBonus,
@@ -385,6 +385,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return label
+    }
+
+    private fun compactPopupAmt(value: Long): String = when {
+        value >= 1_000_000L -> String.format("%.2fM", value / 1_000_000.0)
+        value >= 10_000L -> String.format("%.1fK", value / 1_000.0)
+        else -> value.toString()
     }
 
     fun upgradeCabin(type: CabinType) {
@@ -977,7 +983,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 heroes = heroesCopy
             )
         }
-        showToast("已恢复该槽位的默认哥特塔罗纹章立绘")
+        showToast("已恢复该槽位的默认高清资产")
+        persistAsync()
+    }
+
+    fun setCustomArtUrl(artKey: String, url: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            showToast("请输入以 https:// 或 http:// 开头的有效图片直链")
+            return
+        }
+        _state.update { cur ->
+            cur.copy(customArtPaths = cur.customArtPaths + (artKey to trimmed))
+        }
+        showToast("✓ 自定义舰船/涂装图片直链已生效并写入存档！")
         persistAsync()
     }
 
@@ -2231,9 +2250,33 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun equipSkin(skinId: String?) {
         val st = _state.value
         if (skinId != null && skinId !in st.ownedSkinIds) return
-        _state.update { it.copy(activeSkinId = skinId) }
+        _state.update {
+            it.copy(
+                activeSkinId = skinId,
+                shipDisplayPreferSkin = skinId != null
+            )
+        }
         val name = skinId?.let { ShipsData.skinsById[it]?.name } ?: "舰体原色涂装"
         showToast("✦ 旗舰外装已切换为【$name】（所有已拥有船皮属性均永久叠加生效！）")
+        persistAsync()
+    }
+
+    fun setShipDisplayPreferSkin(preferSkin: Boolean) {
+        _state.update { it.copy(shipDisplayPreferSkin = preferSkin) }
+        val modeLabel = if (preferSkin) "涂装形态" else "原舰形态"
+        showToast("⚓ 主界面旗舰已切换为【$modeLabel】")
+        persistAsync()
+    }
+
+    fun setShipPhotoScale(scale: Float) {
+        val clamped = scale.coerceIn(0.70f, 1.20f)
+        _state.update { it.copy(shipPhotoScale = clamped) }
+        persistAsync()
+    }
+
+    fun setShipBlackBlendEnabled(enabled: Boolean) {
+        _state.update { it.copy(shipBlackBlendEnabled = enabled) }
+        showToast(if (enabled) "✓ 已开启纯黑底融图（星空透视融合）" else "已切换为常规舰照展示模式")
         persistAsync()
     }
 

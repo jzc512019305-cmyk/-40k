@@ -77,11 +77,13 @@ import com.example.ui.components.CrtTerminalBox
 import com.example.ui.components.EquipmentArtCanvas
 import com.example.ui.components.GothicActionButton
 import com.example.ui.components.GothicCard
+import com.example.ui.components.GothicFrameVariant
 import com.example.ui.components.HeroPortraitStage
 import com.example.ui.components.HeroPortraitThumb
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StarPipsRow
 import com.example.ui.components.WaxSealBadge
+import com.example.ui.components.formatCompactNumber
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
@@ -156,7 +158,10 @@ fun ExpeditionScreen(
     ) {
         // 1. 8-Planet Free Expedition Entry Card
         item {
-            GothicCard(borderColor = if (isNextBoss) CrimsonBright else BrassGold) {
+            GothicCard(
+                variant = if (isNextBoss) GothicFrameVariant.CRIMSON_WAX else GothicFrameVariant.GOLDEN_HALL,
+                borderColor = if (isNextBoss) CrimsonBright else BrassGold
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -189,7 +194,7 @@ fun ExpeditionScreen(
                             WaxSealBadge(text = if (isNextBoss) "第${planetStage}关 BOSS!" else "第 $planetStage 关")
                         }
                         Text(
-                            text = "战团战力 $squadPower · 特产：${currentPlanet.specialty.label}",
+                            text = "战团战力 ${formatCompactNumber(squadPower)} · 特产：${currentPlanet.specialty.label}",
                             style = MaterialTheme.typography.labelSmall,
                             color = CrtGreen
                         )

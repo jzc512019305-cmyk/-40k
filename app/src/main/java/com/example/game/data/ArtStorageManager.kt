@@ -105,11 +105,17 @@ object ArtStorageManager {
             return "lilith"
         }
 
-        // 2. Warships (ship_*)
+        // 2. Warships (ship_*) & Skins (skin_*)
         ShipsData.allShips.forEach { ship ->
             val idLow = ship.id.lowercase()
             if (base == idLow || base == "ship_$idLow" || base.contains(ship.shortName.lowercase())) {
                 return ShipsData.artKeyForShip(ship.id)
+            }
+        }
+        ShipsData.allSkins.forEach { skin ->
+            val idLow = skin.id.lowercase()
+            if (base == idLow || base == "skin_$idLow" || base.contains(skin.name.lowercase())) {
+                return ShipsData.artKeyForSkin(skin.id)
             }
         }
 

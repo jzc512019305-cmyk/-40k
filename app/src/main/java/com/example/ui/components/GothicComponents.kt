@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,19 +22,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -46,35 +46,51 @@ import com.example.game.model.GameState
 import com.example.ui.theme.BrassBright
 import com.example.ui.theme.BrassDim
 import com.example.ui.theme.BrassGold
+import com.example.ui.theme.CinzelDecorativeFontFamily
 import com.example.ui.theme.CrimsonBright
 import com.example.ui.theme.CrimsonDark
-import com.example.ui.theme.CrtBg
 import com.example.ui.theme.CrtGreen
-import com.example.ui.theme.CrtGreenDim
 import com.example.ui.theme.FlameOrange
 import com.example.ui.theme.FrostCyan
+import com.example.ui.theme.GothicXiaoWeiFontFamily
 import com.example.ui.theme.IronPanel
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.NotoSerifScFontFamily
 import com.example.ui.theme.ObsidianHull
+import com.example.ui.theme.OrbitronFontFamily
 import com.example.ui.theme.Parchment
+import com.example.ui.theme.ShareTechMonoFontFamily
 import com.example.ui.theme.SteelPlate
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.WaxCrimson
 import java.util.Locale
 
+/**
+ * Global compact number formatter (e.g. 8962068 -> 8.96M, 2627430 -> 2.63M, 12500 -> 12.5K).
+ * Eliminates long raw digit overflow on upgrade buttons, stones, and HUD counters.
+ */
 fun formatCompactNumber(value: Long): String {
     return when {
-        value >= 1_000_000L -> String.format(Locale.US, "%.1fM", value / 1_000_000.0)
+        value >= 1_000_000_000L -> String.format(Locale.US, "%.2fB", value / 1_000_000_000.0)
+        value >= 1_000_000L -> String.format(Locale.US, "%.2fM", value / 1_000_000.0)
         value >= 10_000L -> String.format(Locale.US, "%.1fK", value / 1_000.0)
         else -> value.toString()
     }
 }
 
+fun formatCompactNumber(value: Int): String = formatCompactNumber(value.toLong())
+
+/**
+ * Warship Bridge Console Recessed Slot HUD:
+ * - 3D Crimson-Gold Wax Seal crest + GoldFoilText title + Cinzel Decorative DAY/VIP tag
+ * - Compact GM Brass Gear neatly docked LEFT of the 货仓 button (ZERO overlap with Manpower '+')
+ * - Recessed forged-iron resource console slots with subtle glowing icons & tabular Orbitron numerals
+ */
 @Composable
 fun TopResourceHud(
     state: GameState,
     onOpenManpowerRecruit: () -> Unit = {},
     onOpenCargoHold: () -> Unit = {},
+    onOpenGmPanel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -82,13 +98,23 @@ fun TopResourceHud(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    listOf(ObsidianHull, SteelPlate)
+                    listOf(Color(0xFF0A0C12), Color(0xFF141822), Color(0xFF10131A))
                 )
             )
-            .border(BorderStroke(1.dp, BrassDim.copy(alpha = 0.7f)))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .drawBehind {
+                // Bottom gilded bevel trim
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(BrassDim, BrassBright, BrassGold, BrassBright, BrassDim)
+                    ),
+                    start = Offset(0f, size.height - 1.5f),
+                    end = Offset(size.width, size.height - 1.5f),
+                    strokeWidth = 2f
+                )
+            }
+            .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
-        // Row 1: Title crest + Server Day + VIP + Backpack Entry (with Red Dot!)
+        // Row 1: 3D Wax Seal Crest + Gold Foil Title + Compact GM Brass Gear + Cargo Hold
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -99,43 +125,75 @@ fun TopResourceHud(
                 modifier = Modifier.weight(1f)
             ) {
                 WaxSealBadge(text = "商敕", compact = true)
-                Spacer(Modifier.width(6.dp))
-                Column {
-                    Text(
+                Spacer(Modifier.width(7.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    GoldFoilText(
                         text = "星穹商敕 · 虚空拾荒录",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = BrassBright,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontSize = 14.5.sp,
+                        fontFamily = GothicXiaoWeiFontFamily,
+                        letterSpacing = 0.8.sp
                     )
                     Text(
                         text = "DAY ${state.serverDay} · VIP.${state.vipLevel}" +
                             if (state.goldenAquilaSkinOwned) " · 鹰徽+35%" else "",
-                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = CinzelDecorativeFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        lineHeight = 12.sp,
+                        letterSpacing = 0.4.sp,
                         color = CrtGreen,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // Persistent Cargo Hold (Backpack) button with Red Chest Dot!
+            Spacer(Modifier.width(6.dp))
+
+            // Compact Brass GM Gear docked cleanly left of Cargo Hold (never blocks Manpower '+'!)
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(IronPanel)
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        Brush.verticalGradient(listOf(Color(0xFF262A34), Color(0xFF13161E)))
+                    )
+                    .border(1.dp, BrassGold.copy(alpha = 0.78f), RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenGmPanel)
+                    .testTag("gm_floating_gear_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "打开 GM 策划调试器",
+                    tint = BrassBright,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+
+            Spacer(Modifier.width(5.dp))
+
+            // Persistent Cargo Hold (Backpack) button with Red Chest Dot
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        Brush.verticalGradient(listOf(Color(0xFF2A241E), Color(0xFF171310)))
+                    )
                     .border(
-                        1.dp,
-                        if (state.totalUnopenedChests > 0) CrimsonBright else BrassGold.copy(alpha = 0.7f),
-                        RoundedCornerShape(5.dp)
+                        1.2.dp,
+                        if (state.totalUnopenedChests > 0) CrimsonBright else BrassGold.copy(alpha = 0.85f),
+                        RoundedCornerShape(6.dp)
                     )
                     .clickable(onClick = onOpenCargoHold)
                     .testTag("hud_open_cargo_button")
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .padding(horizontal = 9.dp, vertical = 6.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "货仓",
-                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = NotoSerifScFontFamily,
+                        fontSize = 11.sp,
                         color = BrassBright,
                         fontWeight = FontWeight.Bold
                     )
@@ -150,8 +208,9 @@ fun TopResourceHud(
                         ) {
                             Text(
                                 text = state.totalUnopenedChests.coerceAtMost(99).toString(),
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp,
+                                fontFamily = OrbitronFontFamily,
+                                fontSize = 8.5.sp,
+                                lineHeight = 9.5.sp,
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold
                             )
@@ -159,14 +218,11 @@ fun TopResourceHud(
                     }
                 }
             }
-
-            // Leave room on the right for floating GM gear button
-            Spacer(Modifier.width(48.dp))
         }
 
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(6.dp))
 
-        // Row 2: 4 Core Resource Counters + Interactive Manpower Bar (+ button)
+        // Row 2: 4 Recessed Console Resource Slots + Interactive Manpower Console Slot
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -177,69 +233,74 @@ fun TopResourceHud(
                 label = "废铁",
                 value = formatCompactNumber(state.scrap),
                 accent = Parchment,
-                modifier = Modifier.weight(0.9f)
+                modifier = Modifier.weight(0.92f)
             )
             ResourcePill(
                 icon = Icons.Filled.Shield,
                 label = "陶钢",
                 value = formatCompactNumber(state.ceramite),
                 accent = FrostCyan,
-                modifier = Modifier.weight(0.85f)
+                modifier = Modifier.weight(0.88f)
             )
             ResourcePill(
                 icon = Icons.Filled.LocalFireDepartment,
                 label = "燃料",
                 value = formatCompactNumber(state.fuel),
                 accent = FlameOrange,
-                modifier = Modifier.weight(0.85f)
+                modifier = Modifier.weight(0.88f)
             )
             ResourcePill(
                 icon = Icons.Filled.Diamond,
                 label = "晶",
                 value = formatCompactNumber(state.voidCrystals),
                 accent = CrtGreen,
-                modifier = Modifier.weight(0.9f)
+                modifier = Modifier.weight(0.92f)
             )
-            // Manpower Pill with live countdown & '+' button
+            // Manpower Console Slot with live countdown & unobstructed '+' button
             Row(
                 modifier = Modifier
-                    .weight(1.32f)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(ObsidianHull.copy(alpha = 0.9f))
+                    .weight(1.36f)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(
+                        Brush.verticalGradient(listOf(Color(0xFF0A0C10), Color(0xFF171B24)))
+                    )
                     .border(
-                        1.dp,
-                        if (state.manpower < 15) CrimsonBright else BrassGold.copy(alpha = 0.75f),
-                        RoundedCornerShape(4.dp)
+                        1.1.dp,
+                        if (state.manpower < 15) CrimsonBright else BrassGold.copy(alpha = 0.8f),
+                        RoundedCornerShape(5.dp)
                     )
                     .clickable(onClick = onOpenManpowerRecruit)
                     .testTag("hud_manpower_button")
-                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                    .padding(horizontal = 5.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (state.manpower < state.maxManpower) "兵力 ${state.nextManpowerInSec}s+1" else "兵力 已满",
+                        fontFamily = ShareTechMonoFontFamily,
                         fontSize = 8.5.sp,
-                        lineHeight = 9.5.sp,
+                        lineHeight = 10.sp,
                         color = if (state.manpower < 15) CrimsonBright else BrassBright,
                         maxLines = 1
                     )
                     Text(
                         text = "${state.manpower}/${state.maxManpower}",
-                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFamily = OrbitronFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.5.sp,
-                        lineHeight = 11.5.sp,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
                         color = if (state.manpower < 15) CrimsonBright else CrtGreen,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(19.dp)
                         .clip(CircleShape)
-                        .background(WaxCrimson),
+                        .background(Brush.radialGradient(listOf(CrimsonBright, WaxCrimson, CrimsonDark)))
+                        .border(0.9.dp, BrassBright, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("+", fontSize = 12.sp, lineHeight = 12.sp, color = Color.White, fontWeight = FontWeight.ExtraBold)
@@ -259,56 +320,79 @@ private fun ResourcePill(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(ObsidianHull.copy(alpha = 0.85f))
-            .border(1.dp, BrassDim.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(5.dp))
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF090B0F), Color(0xFF151922)))
+            )
+            .border(1.dp, BrassDim.copy(alpha = 0.58f), RoundedCornerShape(5.dp))
             .padding(horizontal = 5.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = accent,
-            modifier = Modifier.size(13.dp)
-        )
-        Spacer(Modifier.width(4.dp))
-        Column {
+        Box(
+            modifier = Modifier
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent,
+                modifier = Modifier.size(11.dp)
+            )
+        }
+        Spacer(Modifier.width(3.dp))
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                fontSize = 9.sp,
+                fontFamily = NotoSerifScFontFamily,
+                fontSize = 8.5.sp,
                 lineHeight = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
             Text(
                 text = value,
-                fontFamily = JetBrainsMonoFontFamily,
+                fontFamily = OrbitronFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 lineHeight = 12.sp,
                 color = accent,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
+/**
+ * Upgraded Baroque GothicCard — automatically wraps every panel across all screens
+ * in dual-beveled metallic borders, 4-corner brass filigree brackets, and smart variant styling!
+ */
 @Composable
 fun GothicCard(
     modifier: Modifier = Modifier,
     borderColor: Color = BrassDim,
     containerColor: Color = SteelPlate,
+    variant: GothicFrameVariant? = null,
     contentPadding: PaddingValues = PaddingValues(12.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(6.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 2.dp
-    ) {
-        Column(modifier = Modifier.padding(contentPadding), content = content)
+    val resolvedVariant = variant ?: when (borderColor) {
+        BrassGold, BrassBright -> GothicFrameVariant.GOLDEN_HALL
+        CrimsonBright, WaxCrimson -> GothicFrameVariant.CRIMSON_WAX
+        Color(0xFFFF4DA6), Color(0xFFFF66E5) -> GothicFrameVariant.VELVET_LILITH
+        CrtGreen -> GothicFrameVariant.CRT_TERMINAL
+        else -> GothicFrameVariant.IRON_BRASS
     }
+    GothicFrame(
+        modifier = modifier,
+        variant = resolvedVariant,
+        accentOverride = if (resolvedVariant == GothicFrameVariant.IRON_BRASS && borderColor != BrassDim) borderColor else null,
+        contentPadding = contentPadding,
+        content = content
+    )
 }
 
 @Composable
@@ -316,53 +400,60 @@ fun CrtTerminalBox(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
-            .background(CrtBg)
-            .border(1.dp, CrtGreenDim, RoundedCornerShape(4.dp))
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+    GothicFrame(
+        modifier = modifier,
+        variant = GothicFrameVariant.CRT_TERMINAL,
+        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp),
         content = content
     )
 }
 
+/**
+ * Authentic 3D Crimson-Gold Wax Seal Medal Badge.
+ */
 @Composable
 fun WaxSealBadge(
     text: String,
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val shape = if (compact) CircleShape else RoundedCornerShape(5.dp)
     Box(
         modifier = modifier
-            .clip(if (compact) CircleShape else RoundedCornerShape(4.dp))
+            .clip(shape)
             .background(
                 Brush.radialGradient(
-                    listOf(CrimsonBright, WaxCrimson, CrimsonDark)
+                    listOf(Color(0xFFE03540), WaxCrimson, Color(0xFF4F090E))
                 )
             )
             .border(
-                width = 1.dp,
-                color = BrassGold.copy(alpha = 0.85f),
-                shape = if (compact) CircleShape else RoundedCornerShape(4.dp)
+                width = 1.4.dp,
+                brush = Brush.verticalGradient(listOf(BrassBright, BrassGold, Color(0xFF7D581D))),
+                shape = shape
             )
             .padding(
-                horizontal = if (compact) 7.dp else 8.dp,
-                vertical = if (compact) 5.dp else 3.dp
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 6.dp else 3.5.dp
             ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = GothicXiaoWeiFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = if (compact) 9.sp else 10.sp
+                fontSize = if (compact) 10.sp else 10.5.sp,
+                letterSpacing = 0.5.sp,
+                shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1.5f), 2f)
             ),
-            color = Parchment
+            color = Color(0xFFFFF2D6)
         )
     }
 }
 
+/**
+ * Upgraded 3D Sculpted Embossed Metallic Action Button across all screens.
+ */
 @Composable
 fun GothicActionButton(
     text: String,
@@ -371,51 +462,23 @@ fun GothicActionButton(
     testTag: String = "",
     enabled: Boolean = true,
     isCrimson: Boolean = false,
-    isCrt: Boolean = false
+    isCrt: Boolean = false,
+    isAmethyst: Boolean = false
 ) {
-    val bg = when {
-        !enabled -> IronPanel
-        isCrimson -> WaxCrimson
-        isCrt -> CrtGreenDim
-        else -> BrassGold
+    val style = when {
+        isAmethyst -> GothicButtonStyle.AMETHYST
+        isCrimson -> GothicButtonStyle.CRIMSON
+        isCrt -> GothicButtonStyle.EMERALD
+        else -> GothicButtonStyle.GOLD
     }
-    val fg = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
-        isCrimson -> Parchment
-        isCrt -> CrtGreen
-        else -> ObsidianHull
-    }
-    val borderCol = when {
-        !enabled -> BrassDim.copy(alpha = 0.3f)
-        isCrimson -> BrassGold
-        isCrt -> CrtGreen
-        else -> BrassBright
-    }
-
-    Button(
+    GothicEmbossedButton(
+        text = text,
         onClick = onClick,
+        modifier = modifier,
+        style = style,
         enabled = enabled,
-        modifier = modifier
-            .heightIn(min = 42.dp)
-            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier),
-        shape = RoundedCornerShape(5.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = bg,
-            contentColor = fg,
-            disabledContainerColor = IronPanel,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-        ),
-        border = BorderStroke(1.dp, borderCol),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+        testTag = testTag
+    )
 }
 
 @Composable
@@ -457,7 +520,7 @@ fun SectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -465,22 +528,25 @@ fun SectionHeader(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(width = 3.dp, height = 14.dp)
-                        .background(BrassGold)
+                        .size(width = 4.dp, height = 16.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Brush.verticalGradient(GoldFoilGradientColors))
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(
+                Spacer(Modifier.width(7.dp))
+                GoldFoilText(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = BrassBright
+                    fontSize = 15.5.sp,
+                    fontFamily = GothicXiaoWeiFontFamily,
+                    letterSpacing = 0.7.sp
                 )
             }
             if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 9.dp)
+                    modifier = Modifier.padding(start = 11.dp)
                 )
             }
         }
@@ -501,12 +567,18 @@ fun ClickableChip(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (selected) accent.copy(alpha = 0.22f) else IronPanel)
+            .clip(RoundedCornerShape(5.dp))
+            .background(
+                if (selected) {
+                    Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.14f)))
+                } else {
+                    Brush.verticalGradient(listOf(Color(0xFF1F232E), IronPanel))
+                }
+            )
             .border(
-                1.dp,
-                if (selected) accent else BrassDim.copy(alpha = 0.4f),
-                RoundedCornerShape(4.dp)
+                if (selected) 1.3.dp else 1.dp,
+                if (selected) accent else BrassDim.copy(alpha = 0.45f),
+                RoundedCornerShape(5.dp)
             )
             .clickable(onClick = onClick)
             .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
@@ -515,9 +587,13 @@ fun ClickableChip(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = NotoSerifScFontFamily
+            ),
             color = if (selected) accent else TextPrimary,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
